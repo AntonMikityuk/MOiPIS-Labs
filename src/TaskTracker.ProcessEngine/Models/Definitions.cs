@@ -140,7 +140,7 @@ public class ActionDefinition
 }
 
 /// <summary>
-/// Определение предиката — условие на параметр или принадлежность к классу
+/// Определение предиката - условие на параметр или принадлежность к классу
 /// </summary>
 public class PredicateDefinition
 {
