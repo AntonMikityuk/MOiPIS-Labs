@@ -1,0 +1,157 @@
+using System.Globalization;
+using TaskTracker.ProcessEngine;
+using TaskTracker.ProcessEngine.Engine;
+using TaskTracker.ProcessEngine.Models;
+using TaskTracker.ProcessEngine.Runtime;
+
+namespace TaskTracker.Web.Services;
+
+public class ProcessEngineService
+{
+    private readonly TaskTracker.ProcessEngine.Engine.ProcessEngine _engine;
+    private readonly MemoryLog _log;
+    private readonly ClassRegistry _classRegistry;
+    private readonly UserRegistry _userRegistry;
+    private readonly ObjectRegistry _objectRegistry;
+    private readonly string _dataPath;
+
+    public UsersFile UsersData { get; }
+    public ObjectsFile ObjectsData { get; }
+    public ClassesFile ClassesData { get; }
+    public ProcessTemplateDefinition Template { get; }
+
+    public ProcessEngineService(string dataPath)
+    {
+        _dataPath = dataPath;
+        var classesYaml = File.ReadAllText(Path.Combine(dataPath, "classes.yaml"));
+        var usersYaml = File.ReadAllText(Path.Combine(dataPath, "users.yaml"));
+        var objectsYaml = File.ReadAllText(Path.Combine(dataPath, "objects.yaml"));
+        var templateYaml = File.ReadAllText(Path.Combine(dataPath, "task_lifecycle.yaml"));
+
+        ClassesData = YamlLoader.LoadClasses(classesYaml);
+        UsersData = YamlLoader.LoadUsers(usersYaml);
+        ObjectsData = YamlLoader.LoadObjects(objectsYaml);
+        Template = YamlLoader.LoadTemplate(templateYaml);
+
+        _classRegistry = new ClassRegistry();
+        _classRegistry.Load(ClassesData);
+
+        _userRegistry = new UserRegistry();
+        _userRegistry.Load(UsersData);
+
+        var templates = new TemplateRegistry(_classRegistry);
+        templates.Load(Template);
+
+        _objectRegistry = new ObjectRegistry();
+        _objectRegistry.Load(ObjectsData, _classRegistry);
+
+        _log = new MemoryLog();
+        _engine = new TaskTracker.ProcessEngine.Engine.ProcessEngine(_classRegistry, _userRegistry, templates, _objectRegistry, _log);
+    }
+
+    public OperationResult Start(string userId, string objectId) => _engine.Start(userId, objectId);
+    public OperationResult Act(string userId, string objectId, string actionId) => _engine.Act(userId, objectId, actionId);
+    public ProcessInstance? GetProcess(string objectId) => _engine.GetProcess(objectId);
+    public List<AuditLogEntry> GetAuditLog() => _log.Entries;
+
+    public List<ActionDefinition> GetAvailableActions(string objectId)
+    {
+        var process = _engine.GetProcess(objectId);
+        if (process == null) return [];
+
+        var state = Template.States.FirstOrDefault(s => s.Id == process.CurrentState);
+        if (state == null || state.Final) return [];
+
+        var actionIds = Template.Transitions
+            .Where(t => t.From == process.CurrentState)
+            .Select(t => t.Action)
+            .Distinct()
+            .ToList();
+
+        return Template.Actions.Where(a => actionIds.Contains(a.Id)).ToList();
+    }
+
+    public string GetStateName(string stateId) =>
+        Template.States.FirstOrDefault(s => s.Id == stateId)?.Title ?? stateId;
+
+    public string GetActionName(string actionId) =>
+        Template.Actions.FirstOrDefault(a => a.Id == actionId)?.Title ?? actionId;
+
+    public List<ParameterDefinition> GetClassParameters(string classId) =>
+        _classRegistry.GetEffectiveParameters(classId);
+
+    public string? AddUser(string id, string name, List<string> roles)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return "ID не указан";
+        if (string.IsNullOrWhiteSpace(name)) return "Имя не указано";
+        if (roles.Count == 0) return "Не выбрана ни одна роль";
+        if (UsersData.Users.Any(u => u.Id == id)) return $"Пользователь '{id}' уже существует";
+
+        UsersData.Users.Add(new UserDefinition { Id = id, Name = name, Roles = new List<string>(roles) });
+        _userRegistry.Load(UsersData);
+        SaveUsers();
+        return null;
+    }
+
+    public string? AddObject(string id, string classId, Dictionary<string, string> rawValues)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return "ID не указан";
+        if (string.IsNullOrWhiteSpace(classId)) return "Класс не выбран";
+        if (ObjectsData.Objects.Any(o => o.Id == id)) return $"Объект '{id}' уже существует";
+        if (!_classRegistry.Exists(classId)) return $"Класс '{classId}' не найден";
+
+        var values = new Dictionary<string, object?>();
+        var parameters = _classRegistry.GetEffectiveParameters(classId);
+        foreach (var p in parameters)
+        {
+            if (rawValues.TryGetValue(p.Id, out var rawVal) && !string.IsNullOrEmpty(rawVal))
+            {
+                try
+                {
+                    object? val = p.Type switch
+                    {
+                        ParameterType.Integer => int.Parse(rawVal, CultureInfo.InvariantCulture),
+                        ParameterType.Decimal => decimal.Parse(rawVal, CultureInfo.InvariantCulture),
+                        _ => rawVal
+                    };
+                    values[p.Id] = val;
+                }
+                catch
+                {
+                    return $"Неверный формат '{p.Title}': ожидается {p.Type}";
+                }
+            }
+        }
+
+        var obj = new ObjectDefinition { Id = id, Class = classId, Values = values.Count > 0 ? values : null };
+        ObjectsData.Objects.Add(obj);
+        _objectRegistry.Load(ObjectsData, _classRegistry);
+        SaveObjects();
+        return null;
+    }
+
+    public OperationResult EditParameter(string userId, string objectId, string parameterId, object? newValue)
+    {
+        var result = _engine.EditParameter(userId, objectId, parameterId, newValue);
+        if (result.Success)
+        {
+            var registryObj = _objectRegistry.GetObject(objectId);
+            var dataObj = ObjectsData.Objects.FirstOrDefault(o => o.Id == objectId);
+            if (registryObj != null && dataObj != null)
+                dataObj.Values = registryObj.Values != null
+                    ? new Dictionary<string, object?>(registryObj.Values)
+                    : null;
+            SaveObjects();
+        }
+        return result;
+    }
+
+    public ObjectDefinition? GetObjectById(string objectId) =>
+        ObjectsData.Objects.FirstOrDefault(o => o.Id == objectId);
+
+    private void SaveUsers() =>
+        File.WriteAllText(Path.Combine(_dataPath, "users.yaml"), YamlLoader.SaveUsers(UsersData));
+
+    private void SaveObjects() =>
+        File.WriteAllText(Path.Combine(_dataPath, "objects.yaml"), YamlLoader.SaveObjects(ObjectsData));
+}

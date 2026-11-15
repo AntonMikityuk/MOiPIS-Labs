@@ -16,7 +16,7 @@ public class ProcessEngineTests
         userRegistry.Load(YamlLoader.LoadUsers(File.ReadAllText(Path.Combine(basePath, "users.yaml"))));
         var objectRegistry = new ObjectRegistry();
         objectRegistry.Load(YamlLoader.LoadObjects(File.ReadAllText(Path.Combine(basePath, "objects.yaml"))), classRegistry);
-        var templateRegistry = new TemplateRegistry();
+        var templateRegistry = new TemplateRegistry(classRegistry);
         var templateFile = templateOverride ?? "task_lifecycle.yaml";
         templateRegistry.Load(YamlLoader.LoadTemplate(File.ReadAllText(Path.Combine(basePath, templateFile))));
         var log = new MemoryLog();
@@ -248,7 +248,7 @@ public class ProcessEngineTests
         var (e, _, _, _) = SetupEngine();
         var r = e.Start("ivan", "task-1");
         Assert.False(r.Success);
-        Assert.Contains("роли", r.Message);
+        Assert.Contains("роль", r.Message);
     }
 
     /// <summary>
@@ -291,15 +291,31 @@ public class ProcessEngineTests
     }
 
     /// <summary>
-    /// Запуск процесса для объекта без шаблона (bug-1 — нет шаблона для класса bug)
+    /// Подклассы наследуют шаблон родителя
     /// </summary>
     [Fact]
-    public void StartWithoutTemplate_Rejected()
+    public void SubclassInheritsTemplate_StartSucceeds()
     {
         var (e, _, _, _) = SetupEngine();
-        var r = e.Start("anna", "bug-1");
-        Assert.False(r.Success);
-        Assert.Contains("нет шаблона", r.Message);
+        var r1 = e.Start("anna", "bug-1");
+        Assert.True(r1.Success, $"bug-1 should inherit template: {r1.Message}");
+        Assert.Equal("backlog", e.GetProcess("bug-1")!.CurrentState);
+
+        var r2 = e.Start("anna", "feature-1");
+        Assert.True(r2.Success, $"feature-1 should inherit template: {r2.Message}");
+        Assert.Equal("backlog", e.GetProcess("feature-1")!.CurrentState);
+    }
+
+    [Fact]
+    public void SubclassInheritsParentTemplate_FullLifecycle()
+    {
+        var (e, _, _, _) = SetupEngine();
+        Assert.True(e.Start("anna", "bug-1").Success);
+        Do(e, "anna", "bug-1", "analyze");
+        Do(e, "anna", "bug-1", "start_dev");
+        Do(e, "ivan", "bug-1", "submit_review");
+        Do(e, "ivan", "bug-1", "approve");
+        Assert.Equal("done", e.GetProcess("bug-1")!.CurrentState);
     }
 
     /// <summary>

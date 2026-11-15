@@ -9,13 +9,19 @@ namespace TaskTracker.ProcessEngine;
 /// </summary>
 public static class YamlLoader
 {
-    /// <summary>
-    /// Создать десериализатор
-    /// </summary>
     private static IDeserializer CreateDeserializer() => new DeserializerBuilder()
         .WithNamingConvention(UnderscoredNamingConvention.Instance)
         .WithEnumNamingConvention(LowerCaseNamingConvention.Instance)
         .Build();
+
+    private static ISerializer CreateSerializer() => new SerializerBuilder()
+        .WithNamingConvention(UnderscoredNamingConvention.Instance)
+        .WithEnumNamingConvention(LowerCaseNamingConvention.Instance)
+        .ConfigureDefaultValuesHandling(DefaultValuesHandling.OmitNull)
+        .Build();
+
+    public static string SaveUsers(UsersFile data) => CreateSerializer().Serialize(data);
+    public static string SaveObjects(ObjectsFile data) => CreateSerializer().Serialize(data);
 
     /// <summary>
     /// Загрузить определения классов объектов из YAML

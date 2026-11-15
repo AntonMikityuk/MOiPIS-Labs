@@ -1,0 +1,50 @@
+body {
+    background-color: #f8f9fa;
+}
+
+.card-header {
+    font-weight: 600;
+}
+
+code {
+    font-size: 0.85em;
+}
+
+.audit-command {
+    max-width: 280px;
+    word-break: break-all;
+    white-space: normal !important;
+    font-size: 0.8em;
+}
+
+.audit-table th,
+.audit-table td {
+    white-space: nowrap;
+    vertical-align: middle;
+}
+
+.audit-table td.audit-command {
+    white-space: normal;
+}
+
+.params-table {
+    font-size: 0.85em;
+    margin-bottom: 0;
+    width: 100%;
+}
+
+.params-table td {
+    padding: 0.1rem 0.4rem;
+    border: none !important;
+}
+
+.params-table td:first-child {
+    font-weight: 600;
+    white-space: nowrap;
+    width: 40%;
+    padding-right: 0.8rem;
+}
+
+.params-table td:last-child {
+    word-break: break-word;
+}

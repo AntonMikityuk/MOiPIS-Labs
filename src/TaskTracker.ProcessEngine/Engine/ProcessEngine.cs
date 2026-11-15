@@ -1,3 +1,4 @@
+using System.Globalization;
 using TaskTracker.ProcessEngine.Models;
 using TaskTracker.ProcessEngine.Runtime;
 
@@ -52,7 +53,7 @@ public class ProcessEngine
 
         if (!_users.HasAnyRole(userId, template.CreateRoles))
             return Log("start", userId, objectId, null, "rejected",
-                "У пользователя нет роли для запуска процесса");
+                $"Требуется роль для запуска: {string.Join(" или ", template.CreateRoles)}");
 
         var initial = template.States.FirstOrDefault(s => s.Initial);
         if (initial == null)
@@ -127,6 +128,74 @@ public class ProcessEngine
 
     public ProcessInstance? GetProcess(string objectId) =>
         _processes.TryGetValue(objectId, out var p) ? p : null;
+
+    public OperationResult EditParameter(string userId, string objectId, string parameterId, object? newValue)
+    {
+        if (!_users.Exists(userId))
+            return Log("edit", userId, objectId, null, "rejected", "Пользователь не найден", action: parameterId);
+
+        var obj = _objects.GetObject(objectId);
+        if (obj == null)
+            return Log("edit", userId, objectId, null, "rejected", "Объект не найден", action: parameterId);
+
+        if (_processes.TryGetValue(objectId, out var instance))
+        {
+            var template = _templates.GetActingTemplate(instance.TemplateClass)!;
+            var state = template.States.FirstOrDefault(s => s.Id == instance.CurrentState);
+            if (state != null && state.Final)
+                return Log("edit", userId, objectId, instance.CurrentState, "rejected",
+                    "Изменение параметров запрещено в конечном состоянии", action: parameterId);
+            if (state != null && !_users.HasAnyRole(userId, state.Roles))
+                return Log("edit", userId, objectId, instance.CurrentState, "rejected",
+                    $"Требуется роль: {string.Join(" или ", state.Roles)}", action: parameterId);
+        }
+
+        var effectiveParams = _classes.GetEffectiveParameters(obj.Class);
+        var paramDef = effectiveParams.FirstOrDefault(p => p.Id == parameterId);
+        if (paramDef == null)
+            return Log("edit", userId, objectId,
+                _processes.TryGetValue(objectId, out var p) ? p.CurrentState : null,
+                "rejected", $"Параметр '{parameterId}' не определён для класса '{obj.Class}'", action: parameterId);
+
+        if (newValue != null)
+        {
+            try
+            {
+                newValue = paramDef.Type switch
+                {
+                    ParameterType.Integer => Convert.ToInt32(newValue, CultureInfo.InvariantCulture),
+                    ParameterType.Decimal => Convert.ToDecimal(newValue, CultureInfo.InvariantCulture),
+                    ParameterType.String => Convert.ToString(newValue, CultureInfo.InvariantCulture),
+                    _ => newValue
+                };
+            }
+            catch
+            {
+                return Log("edit", userId, objectId,
+                    _processes.TryGetValue(objectId, out var p2) ? p2.CurrentState : null,
+                    "rejected", $"Значение не соответствует типу {paramDef.Type}", action: parameterId);
+            }
+
+            if (ConditionEvaluator.TryDecimal(newValue, out var d))
+            {
+                if (paramDef.Min.HasValue && d < paramDef.Min.Value)
+                    return Log("edit", userId, objectId,
+                        _processes.TryGetValue(objectId, out var p3) ? p3.CurrentState : null,
+                        "rejected", $"Значение {d} меньше минимума {paramDef.Min.Value}", action: parameterId);
+                if (paramDef.Max.HasValue && d > paramDef.Max.Value)
+                    return Log("edit", userId, objectId,
+                        _processes.TryGetValue(objectId, out var p4) ? p4.CurrentState : null,
+                        "rejected", $"Значение {d} больше максимума {paramDef.Max.Value}", action: parameterId);
+            }
+        }
+
+        obj.Values ??= new Dictionary<string, object?>();
+        obj.Values[parameterId] = newValue;
+
+        var currentState = _processes.TryGetValue(objectId, out var proc) ? proc.CurrentState : null;
+        return Log("edit", userId, objectId, currentState, "accepted",
+            $"Параметр '{parameterId}' изменён", currentState, parameterId);
+    }
 
     private OperationResult Log(string type, string userId, string objectId,
         string? stateBefore, string result, string message,

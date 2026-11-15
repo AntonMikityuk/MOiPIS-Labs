@@ -93,21 +93,35 @@ public class UserRegistry
 }
 
 /// <summary>
-/// Реестр шаблонов процессов (привязка строго к указанному классу, без наследования)
+/// Реестр шаблонов процессов с поддержкой наследования классов
 /// </summary>
 public class TemplateRegistry
 {
     private readonly Dictionary<string, ProcessTemplateDefinition> _byClass = new();
+    private readonly ClassRegistry? _classRegistry;
 
-    public TemplateRegistry() { }
+    public TemplateRegistry(ClassRegistry? classRegistry = null)
+    {
+        _classRegistry = classRegistry;
+    }
 
     public void Load(ProcessTemplateDefinition template) => _byClass[template.Class] = template;
 
     /// <summary>
-    /// Найти шаблон строго по классу объекта (шаблоны не наследуются)
+    /// Найти действующий шаблон по цепочке наследования (от потомка к корню), возвращает первый найденный
     /// </summary>
-    public ProcessTemplateDefinition? GetActingTemplate(string classId) =>
-        _byClass.TryGetValue(classId, out var t) ? t : null;
+    public ProcessTemplateDefinition? GetActingTemplate(string classId)
+    {
+        if (_classRegistry != null)
+        {
+            foreach (var id in _classRegistry.GetInheritanceChain(classId))
+            {
+                if (_byClass.TryGetValue(id, out var t)) return t;
+            }
+            return null;
+        }
+        return _byClass.TryGetValue(classId, out var direct) ? direct : null;
+    }
 }
 
 /// <summary>
