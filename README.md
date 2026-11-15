@@ -664,6 +664,10 @@ dotnet test src/TaskTracker.ProcessEngine.Tests
 
 # Запуск тестов с подробным выводом
 dotnet test src/TaskTracker.ProcessEngine.Tests --verbosity normal
+
+# Запуск веб-интерфейса (Blazor Server GUI)
+dotnet run --project src/TaskTracker.Web
+# URL выводится в консоли (по умолчанию http://localhost:5000)
 ```
 
 После запуска тестов лог StateMachineService доступен по пути:
