@@ -174,6 +174,37 @@ public class PredicateDefinition
     /// </summary>
     [YamlMember(Alias = "class")]
     public string? Class { get; set; }
+
+    /// <summary>
+    /// Имя связи (link) для предиката по состоянию связанного процесса (null = обычный предикат)
+    /// </summary>
+    public string? Process { get; set; }
+
+    /// <summary>
+    /// Поле связанного процесса для проверки: state или last_action
+    /// </summary>
+    public string? Field { get; set; }
+
+    /// <summary>
+    /// Агрегация по нескольким связанным объектам: all (по умолчанию) или any
+    /// </summary>
+    public string? Aggregate { get; set; }
+}
+
+/// <summary>
+/// Определение события, порождаемого при успешном переходе (emit)
+/// </summary>
+public class EmitDefinition
+{
+    /// <summary>
+    /// Имя события
+    /// </summary>
+    public string Event { get; set; } = "";
+
+    /// <summary>
+    /// Имя связи (link), по которой рассылается событие получателям
+    /// </summary>
+    public string To { get; set; } = "";
 }
 
 /// <summary>
@@ -223,7 +254,18 @@ public class TransitionDefinition
     /// Действие, инициирующее переход
     /// </summary>
     public string Action { get; set; } = "";
-    
+
+    /// <summary>
+    /// Имя события для обработки (null = обычный переход по действию пользователя)
+    /// </summary>
+    [YamlMember(Alias = "on_event")]
+    public string? OnEvent { get; set; }
+
+    /// <summary>
+    /// Имя связи для проверки допустимого источника события (null = любой источник)
+    /// </summary>
+    public string? Source { get; set; }
+
     /// <summary>
     /// Целевое состояние перехода
     /// </summary>
@@ -233,6 +275,11 @@ public class TransitionDefinition
     /// Условие в ДНФ (внешний список = дизъюнкция, внутренний = конъюнкция предикатов
     /// </summary>
     public List<List<string>>? Condition { get; set; }
+
+    /// <summary>
+    /// Список событий, порождаемых при успешном переходе (null = переход не порождает событий)
+    /// </summary>
+    public List<EmitDefinition>? Emit { get; set; }
 }
 
 /// <summary>
@@ -240,12 +287,26 @@ public class TransitionDefinition
 /// </summary>
 public class ObjectDefinition
 {
+    /// <summary>
+    /// Идентификатор объекта
+    /// </summary>
     public string Id { get; set; } = "";
 
+    /// <summary>
+    /// Класс объекта
+    /// </summary>
     [YamlMember(Alias = "class")]
     public string Class { get; set; } = "";
 
+    /// <summary>
+    /// Значения параметров объекта
+    /// </summary>
     public Dictionary<string, object?>? Values { get; set; }
+
+    /// <summary>
+    /// Именованные связи объекта: имя связи → список id связанных объектов
+    /// </summary>
+    public Dictionary<string, List<string>>? Links { get; set; }
 }
 
 /// <summary>

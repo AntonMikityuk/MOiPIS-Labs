@@ -158,7 +158,8 @@ public class ObjectRegistry
             {
                 Id = raw.Id,
                 Class = raw.Class,
-                Values = values
+                Values = values,
+                Links = raw.Links
             };
         }
     }

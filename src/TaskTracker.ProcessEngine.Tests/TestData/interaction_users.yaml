@@ -1,0 +1,13 @@
+roles:
+  - id: manager
+    title: Менеджер
+  - id: inspector
+    title: Проверяющий
+
+users:
+  - id: manager-1
+    name: Менеджер А.
+    roles: [manager]
+  - id: inspector-1
+    name: Проверяющий Б.
+    roles: [inspector]

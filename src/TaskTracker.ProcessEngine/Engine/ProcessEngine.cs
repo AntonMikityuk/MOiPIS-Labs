@@ -16,6 +16,8 @@ public class ProcessEngine
     private readonly ConditionEvaluator _evaluator;
     private readonly IAuditLog _log;
     private readonly Dictionary<string, ProcessInstance> _processes = new();
+    private readonly Queue<EventMessage> _eventQueue = new();
+    private int _lastLogEntryId;
 
     public ProcessEngine(ClassRegistry classes, UserRegistry users,
         TemplateRegistry templates, ObjectRegistry objects, IAuditLog log)
@@ -100,7 +102,7 @@ public class ProcessEngine
                 $"Требуется роль: {string.Join(" или ", state.Roles)}", action: actionId);
 
         var candidates = template.Transitions
-            .Where(t => t.From == state.Id && t.Action == actionId).ToList();
+            .Where(t => t.From == state.Id && t.Action == actionId && t.OnEvent == null).ToList();
         if (candidates.Count == 0)
             return Log("action", userId, objectId, instance.CurrentState, "rejected",
                 "Действие не предусмотрено в текущем состоянии", action: actionId);
@@ -108,7 +110,7 @@ public class ProcessEngine
         var map = template.Predicates.ToDictionary(p => p.Id);
         var values = obj.Values ?? new Dictionary<string, object?>();
         var matched = candidates
-            .Where(t => _evaluator.EvaluateCondition(t.Condition, map, obj.Class, values))
+            .Where(t => _evaluator.EvaluateCondition(t.Condition, map, obj.Class, values, obj.Links, GetProcess))
             .ToList();
 
         if (matched.Count == 0)
@@ -119,16 +121,56 @@ public class ProcessEngine
             return Log("action", userId, objectId, instance.CurrentState, "error",
                 "Ошибка шаблона: выполнены условия нескольких переходов", action: actionId);
 
-        var oldState = instance.CurrentState;
-        instance.CurrentState = matched[0].To;
+        var transition = matched[0];
 
-        return Log("action", userId, objectId, oldState, "accepted",
-            $"Переход в состояние '{matched[0].To}'", matched[0].To, actionId);
+        if (transition.Emit != null && transition.Emit.Count > 0)
+        {
+            foreach (var emit in transition.Emit)
+            {
+                if (obj.Links == null || !obj.Links.TryGetValue(emit.To, out var targets) || targets.Count == 0)
+                    return Log("action", userId, objectId, instance.CurrentState, "rejected",
+                        $"Связь '{emit.To}' для события '{emit.Event}' отсутствует или пуста", action: actionId);
+            }
+        }
+
+        var oldState = instance.CurrentState;
+        instance.CurrentState = transition.To;
+        instance.LastAction = actionId;
+
+        var result = Log("action", userId, objectId, oldState, "accepted",
+            $"Переход в состояние '{transition.To}'", transition.To, actionId);
+        var triggerLogId = _lastLogEntryId;
+
+        if (transition.Emit != null)
+        {
+            foreach (var emit in transition.Emit)
+            {
+                foreach (var targetId in obj.Links![emit.To]!)
+                {
+                    _eventQueue.Enqueue(new EventMessage
+                    {
+                        EventName = emit.Event,
+                        SourceObjectId = objectId,
+                        TargetObjectId = targetId,
+                        TriggeredByLogId = triggerLogId
+                    });
+                }
+            }
+        }
+
+        ProcessEventQueue();
+        return result;
     }
 
+    /// <summary>
+    /// Получить экземпляр процесса по id объекта (null если не запущен)
+    /// </summary>
     public ProcessInstance? GetProcess(string objectId) =>
         _processes.TryGetValue(objectId, out var p) ? p : null;
 
+    /// <summary>
+    /// Изменить значение параметра объекта с проверкой типа, диапазона, роли и состояния
+    /// </summary>
     public OperationResult EditParameter(string userId, string objectId, string parameterId, object? newValue)
     {
         if (!_users.Exists(userId))
@@ -197,6 +239,148 @@ public class ProcessEngine
             $"Параметр '{parameterId}' изменён", currentState, parameterId);
     }
 
+    /// <summary>
+    /// Обработать все события из очереди последовательно (каскадные добавляются в конец)
+    /// </summary>
+    private void ProcessEventQueue()
+    {
+        while (_eventQueue.Count > 0)
+        {
+            var evt = _eventQueue.Dequeue();
+            ProcessEvent(evt);
+        }
+    }
+
+    /// <summary>
+    /// Обработать одно событие: найти on_event-переход, проверить источник и условие, выполнить
+    /// </summary>
+    private void ProcessEvent(EventMessage evt)
+    {
+        var targetObj = _objects.GetObject(evt.TargetObjectId);
+        if (targetObj == null)
+        {
+            LogEvent(evt.EventName, evt.SourceObjectId, evt.TargetObjectId,
+                null, "rejected", "Объект-получатель не найден", triggeredBy: evt.TriggeredByLogId);
+            return;
+        }
+
+        if (!_processes.TryGetValue(evt.TargetObjectId, out var targetInstance))
+        {
+            LogEvent(evt.EventName, evt.SourceObjectId, evt.TargetObjectId,
+                null, "rejected", "Процесс получателя не запущен", triggeredBy: evt.TriggeredByLogId);
+            return;
+        }
+
+        var template = _templates.GetActingTemplate(targetInstance.TemplateClass)!;
+        var state = template.States.FirstOrDefault(s => s.Id == targetInstance.CurrentState);
+        if (state == null)
+        {
+            LogEvent(evt.EventName, evt.SourceObjectId, evt.TargetObjectId,
+                targetInstance.CurrentState, "error", "Состояние получателя не найдено в шаблоне",
+                triggeredBy: evt.TriggeredByLogId);
+            return;
+        }
+
+        if (state.Final)
+        {
+            LogEvent(evt.EventName, evt.SourceObjectId, evt.TargetObjectId,
+                targetInstance.CurrentState, "rejected", "Процесс получателя завершён",
+                triggeredBy: evt.TriggeredByLogId);
+            return;
+        }
+
+        var candidates = template.Transitions
+            .Where(t => t.From == targetInstance.CurrentState && t.OnEvent == evt.EventName)
+            .ToList();
+
+        if (candidates.Count == 0)
+        {
+            LogEvent(evt.EventName, evt.SourceObjectId, evt.TargetObjectId,
+                targetInstance.CurrentState, "rejected", "Нет обработчика для события",
+                triggeredBy: evt.TriggeredByLogId);
+            return;
+        }
+
+        var sourceValid = candidates.Where(t =>
+        {
+            if (t.Source == null) return true;
+            return targetObj.Links != null
+                && targetObj.Links.TryGetValue(t.Source, out var allowed)
+                && allowed.Contains(evt.SourceObjectId);
+        }).ToList();
+
+        if (sourceValid.Count == 0)
+        {
+            LogEvent(evt.EventName, evt.SourceObjectId, evt.TargetObjectId,
+                targetInstance.CurrentState, "rejected", "Источник не разрешён для этого события",
+                triggeredBy: evt.TriggeredByLogId);
+            return;
+        }
+
+        var map = template.Predicates.ToDictionary(p => p.Id);
+        var values = targetObj.Values ?? new Dictionary<string, object?>();
+        var matched = sourceValid
+            .Where(t => _evaluator.EvaluateCondition(t.Condition, map, targetObj.Class, values, targetObj.Links, GetProcess))
+            .ToList();
+
+        if (matched.Count == 0)
+        {
+            LogEvent(evt.EventName, evt.SourceObjectId, evt.TargetObjectId,
+                targetInstance.CurrentState, "rejected", "Условие обработчика не выполнено",
+                triggeredBy: evt.TriggeredByLogId);
+            return;
+        }
+
+        if (matched.Count > 1)
+        {
+            LogEvent(evt.EventName, evt.SourceObjectId, evt.TargetObjectId,
+                targetInstance.CurrentState, "error", "Несколько подходящих обработчиков",
+                triggeredBy: evt.TriggeredByLogId);
+            return;
+        }
+
+        var transition = matched[0];
+
+        if (transition.Emit != null && transition.Emit.Count > 0)
+        {
+            foreach (var emit in transition.Emit)
+            {
+                if (targetObj.Links == null || !targetObj.Links.TryGetValue(emit.To, out var emitTargets) || emitTargets.Count == 0)
+                {
+                    LogEvent(evt.EventName, evt.SourceObjectId, evt.TargetObjectId,
+                        targetInstance.CurrentState, "rejected",
+                        $"Связь '{emit.To}' для каскадного события отсутствует или пуста",
+                        triggeredBy: evt.TriggeredByLogId);
+                    return;
+                }
+            }
+        }
+
+        var oldState = targetInstance.CurrentState;
+        targetInstance.CurrentState = transition.To;
+
+        var logId = LogEvent(evt.EventName, evt.SourceObjectId, evt.TargetObjectId,
+            oldState, "accepted", $"Переход по событию в '{transition.To}'",
+            transition.To, evt.TriggeredByLogId);
+
+        if (transition.Emit != null)
+        {
+            foreach (var emit in transition.Emit)
+            {
+                foreach (var cascadeTargetId in targetObj.Links![emit.To]!)
+                {
+                    _eventQueue.Enqueue(new EventMessage
+                    {
+                        EventName = emit.Event,
+                        SourceObjectId = evt.TargetObjectId,
+                        TargetObjectId = cascadeTargetId,
+                        TriggeredByLogId = logId
+                    });
+                }
+            }
+        }
+    }
+
     private OperationResult Log(string type, string userId, string objectId,
         string? stateBefore, string result, string message,
         string? stateAfter = null, string? action = null)
@@ -207,7 +391,7 @@ public class ProcessEngine
             ? new { type, user = userId, @object = objectId, action }
             : (object)new { type, user = userId, @object = objectId };
 
-        _log.Write(new AuditLogEntry
+        _lastLogEntryId = _log.Write(new AuditLogEntry
         {
             Command = command,
             User = userId,
@@ -221,5 +405,34 @@ public class ProcessEngine
         return result == "accepted"
             ? OperationResult.Ok(message, stateBefore, stateAfter)
             : OperationResult.Fail(message, stateBefore);
+    }
+
+    private int LogEvent(string eventName, string sourceObjectId, string targetObjectId,
+        string? stateBefore, string result, string message,
+        string? stateAfter = null, int? triggeredBy = null)
+    {
+        stateAfter ??= stateBefore;
+
+        return _log.Write(new AuditLogEntry
+        {
+            Command = new { type = "event", @event = eventName, source = sourceObjectId, target = targetObjectId },
+            User = "system",
+            Object = targetObjectId,
+            StateBefore = stateBefore,
+            StateAfter = stateAfter,
+            Result = result,
+            Reason = result != "accepted" ? message : null,
+            TriggeredBy = triggeredBy,
+            EventName = eventName,
+            SourceObject = sourceObjectId
+        });
+    }
+
+    private class EventMessage
+    {
+        public string EventName { get; init; } = "";
+        public string SourceObjectId { get; init; } = "";
+        public string TargetObjectId { get; init; } = "";
+        public int TriggeredByLogId { get; init; }
     }
 }

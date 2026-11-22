@@ -1,0 +1,22 @@
+process: notification_lifecycle
+title: Жизненный цикл уведомления
+class: notification
+create_roles: [manager]
+
+actions: []
+predicates: []
+
+states:
+  - id: pending
+    title: Ожидает
+    initial: true
+    roles: [manager]
+  - id: triggered
+    title: Сработало
+    roles: [manager]
+
+transitions:
+  - from: pending
+    on_event: order_returned
+    source: orders
+    to: triggered

@@ -8,6 +8,9 @@ namespace TaskTracker.ProcessEngine.Engine;
 /// </summary>
 public class AuditLogEntry
 {
+    [JsonPropertyName("id")]
+    public int Id { get; set; }
+
     [JsonPropertyName("command")]
     public object Command { get; set; } = new();
 
@@ -29,6 +32,18 @@ public class AuditLogEntry
     [JsonPropertyName("reason")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Reason { get; set; }
+
+    [JsonPropertyName("triggered_by")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? TriggeredBy { get; set; }
+
+    [JsonPropertyName("event_name")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? EventName { get; set; }
+
+    [JsonPropertyName("source_object")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SourceObject { get; set; }
 }
 
 /// <summary>
@@ -36,7 +51,7 @@ public class AuditLogEntry
 /// </summary>
 public interface IAuditLog
 {
-    void Write(AuditLogEntry entry);
+    int Write(AuditLogEntry entry);
 }
 
 /// <summary>
@@ -45,6 +60,7 @@ public interface IAuditLog
 public class JsonLinesLog : IAuditLog, IDisposable
 {
     private readonly StreamWriter _writer;
+    private int _nextId = 1;
 
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
@@ -54,10 +70,12 @@ public class JsonLinesLog : IAuditLog, IDisposable
 
     public JsonLinesLog(StreamWriter writer) => _writer = writer;
 
-    public void Write(AuditLogEntry entry)
+    public int Write(AuditLogEntry entry)
     {
+        entry.Id = _nextId++;
         _writer.WriteLine(JsonSerializer.Serialize(entry, JsonOpts));
         _writer.Flush();
+        return entry.Id;
     }
 
     public void Dispose() => _writer.Dispose();
@@ -68,7 +86,13 @@ public class JsonLinesLog : IAuditLog, IDisposable
 /// </summary>
 public class MemoryLog : IAuditLog
 {
+    private int _nextId = 1;
     public List<AuditLogEntry> Entries { get; } = new();
 
-    public void Write(AuditLogEntry entry) => Entries.Add(entry);
+    public int Write(AuditLogEntry entry)
+    {
+        entry.Id = _nextId++;
+        Entries.Add(entry);
+        return entry.Id;
+    }
 }
