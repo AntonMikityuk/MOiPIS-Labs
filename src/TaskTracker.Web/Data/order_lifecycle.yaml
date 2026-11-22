@@ -1,0 +1,89 @@
+process: order_lifecycle
+title: Жизненный цикл заказа
+class: order
+create_roles: [manager]
+
+actions:
+  - id: submit
+    title: Подать на подтверждение
+  - id: confirm
+    title: Подтвердить
+  - id: return
+    title: Вернуть
+  - id: quick_submit
+    title: Быстрая подача (any)
+  - id: finalize
+    title: Финализировать
+
+predicates:
+  - id: amount_valid
+    parameter: amount
+    operator: in_range
+  - id: customer_verified
+    process: customer
+    field: state
+    operator: "="
+    value: verified
+    aggregate: all
+  - id: customer_approved
+    process: customer
+    field: last_action
+    operator: "="
+    value: approve
+    aggregate: all
+  - id: any_customer_verified
+    process: customer
+    field: state
+    operator: "="
+    value: verified
+    aggregate: any
+  - id: customer_not_checking
+    process: customer
+    field: state
+    operator: "!="
+    value: checking
+    aggregate: all
+
+states:
+  - id: preparing
+    title: Подготовка
+    initial: true
+    roles: [manager]
+  - id: ready
+    title: Готов к подтверждению
+    roles: [manager]
+  - id: confirmed
+    title: Подтверждён
+    final: true
+
+transitions:
+  - from: preparing
+    action: submit
+    to: ready
+    condition:
+      - [amount_valid, customer_verified, customer_approved]
+  - from: preparing
+    action: quick_submit
+    to: ready
+    condition:
+      - [amount_valid, any_customer_verified]
+  - from: ready
+    action: confirm
+    to: confirmed
+    condition:
+      - [amount_valid, customer_verified, customer_approved]
+  - from: ready
+    action: finalize
+    to: confirmed
+    condition:
+      - [customer_not_checking]
+  - from: ready
+    action: return
+    to: preparing
+  - from: ready
+    on_event: customer_changed
+    source: customer
+    to: preparing
+    emit:
+      - event: order_returned
+        to: watchers

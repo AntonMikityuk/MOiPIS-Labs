@@ -1,0 +1,32 @@
+process: company_lifecycle
+title: Проверка заказчика
+class: company
+create_roles: [inspector]
+
+actions:
+  - id: approve
+    title: Одобрить
+  - id: revise
+    title: Назначить повторную проверку
+
+predicates: []
+
+states:
+  - id: checking
+    title: Проверка
+    initial: true
+    roles: [inspector]
+  - id: verified
+    title: Проверен
+    roles: [inspector]
+
+transitions:
+  - from: checking
+    action: approve
+    to: verified
+  - from: verified
+    action: revise
+    to: checking
+    emit:
+      - event: customer_changed
+        to: orders

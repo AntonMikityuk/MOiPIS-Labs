@@ -7,6 +7,10 @@ roles:
   title: Тестировщик
 - id: pm
   title: Менеджер проекта
+- id: manager
+  title: Менеджер
+- id: inspector
+  title: Проверяющий
 users:
 - id: anna
   name: Анна К.
@@ -34,3 +38,11 @@ users:
   name: Антон М.
   roles:
   - pm
+- id: manager-1
+  name: Менеджер А.
+  roles:
+  - manager
+- id: inspector-1
+  name: Проверяющий Б.
+  roles:
+  - inspector

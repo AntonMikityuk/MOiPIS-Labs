@@ -18,7 +18,8 @@ public class ProcessEngineService
     public UsersFile UsersData { get; }
     public ObjectsFile ObjectsData { get; }
     public ClassesFile ClassesData { get; }
-    public ProcessTemplateDefinition Template { get; }
+    public List<ProcessTemplateDefinition> Templates { get; }
+    public TemplateRegistry TemplateRegistry { get; }
 
     public ProcessEngineService(string dataPath)
     {
@@ -26,12 +27,10 @@ public class ProcessEngineService
         var classesYaml = File.ReadAllText(Path.Combine(dataPath, "classes.yaml"));
         var usersYaml = File.ReadAllText(Path.Combine(dataPath, "users.yaml"));
         var objectsYaml = File.ReadAllText(Path.Combine(dataPath, "objects.yaml"));
-        var templateYaml = File.ReadAllText(Path.Combine(dataPath, "task_lifecycle.yaml"));
 
         ClassesData = YamlLoader.LoadClasses(classesYaml);
         UsersData = YamlLoader.LoadUsers(usersYaml);
         ObjectsData = YamlLoader.LoadObjects(objectsYaml);
-        Template = YamlLoader.LoadTemplate(templateYaml);
 
         _classRegistry = new ClassRegistry();
         _classRegistry.Load(ClassesData);
@@ -39,14 +38,22 @@ public class ProcessEngineService
         _userRegistry = new UserRegistry();
         _userRegistry.Load(UsersData);
 
-        var templates = new TemplateRegistry(_classRegistry);
-        templates.Load(Template);
+        TemplateRegistry = new TemplateRegistry(_classRegistry);
+        Templates = new List<ProcessTemplateDefinition>();
+
+        foreach (var file in Directory.GetFiles(dataPath, "*_lifecycle.yaml"))
+        {
+            var yaml = File.ReadAllText(file);
+            var template = YamlLoader.LoadTemplate(yaml);
+            Templates.Add(template);
+            TemplateRegistry.Load(template);
+        }
 
         _objectRegistry = new ObjectRegistry();
         _objectRegistry.Load(ObjectsData, _classRegistry);
 
         _log = new MemoryLog();
-        _engine = new TaskTracker.ProcessEngine.Engine.ProcessEngine(_classRegistry, _userRegistry, templates, _objectRegistry, _log);
+        _engine = new TaskTracker.ProcessEngine.Engine.ProcessEngine(_classRegistry, _userRegistry, TemplateRegistry, _objectRegistry, _log);
     }
 
     public OperationResult Start(string userId, string objectId) => _engine.Start(userId, objectId);
@@ -59,23 +66,32 @@ public class ProcessEngineService
         var process = _engine.GetProcess(objectId);
         if (process == null) return [];
 
-        var state = Template.States.FirstOrDefault(s => s.Id == process.CurrentState);
+        var template = TemplateRegistry.GetActingTemplate(process.TemplateClass);
+        if (template == null) return [];
+
+        var state = template.States.FirstOrDefault(s => s.Id == process.CurrentState);
         if (state == null || state.Final) return [];
 
-        var actionIds = Template.Transitions
-            .Where(t => t.From == process.CurrentState)
+        var actionIds = template.Transitions
+            .Where(t => t.From == process.CurrentState && t.OnEvent == null)
             .Select(t => t.Action)
             .Distinct()
             .ToList();
 
-        return Template.Actions.Where(a => actionIds.Contains(a.Id)).ToList();
+        return template.Actions.Where(a => actionIds.Contains(a.Id)).ToList();
     }
 
-    public string GetStateName(string stateId) =>
-        Template.States.FirstOrDefault(s => s.Id == stateId)?.Title ?? stateId;
+    public string GetStateName(string stateId, string classId)
+    {
+        var template = TemplateRegistry.GetActingTemplate(classId);
+        return template?.States.FirstOrDefault(s => s.Id == stateId)?.Title ?? stateId;
+    }
 
-    public string GetActionName(string actionId) =>
-        Template.Actions.FirstOrDefault(a => a.Id == actionId)?.Title ?? actionId;
+    public string GetActionName(string actionId, string classId)
+    {
+        var template = TemplateRegistry.GetActingTemplate(classId);
+        return template?.Actions.FirstOrDefault(a => a.Id == actionId)?.Title ?? actionId;
+    }
 
     public List<ParameterDefinition> GetClassParameters(string classId) =>
         _classRegistry.GetEffectiveParameters(classId);
@@ -93,7 +109,7 @@ public class ProcessEngineService
         return null;
     }
 
-    public string? AddObject(string id, string classId, Dictionary<string, string> rawValues)
+    public string? AddObject(string id, string classId, Dictionary<string, string> rawValues, Dictionary<string, List<string>>? links = null)
     {
         if (string.IsNullOrWhiteSpace(id)) return "ID не указан";
         if (string.IsNullOrWhiteSpace(classId)) return "Класс не выбран";
@@ -123,7 +139,13 @@ public class ProcessEngineService
             }
         }
 
-        var obj = new ObjectDefinition { Id = id, Class = classId, Values = values.Count > 0 ? values : null };
+        var obj = new ObjectDefinition
+        {
+            Id = id,
+            Class = classId,
+            Values = values.Count > 0 ? values : null,
+            Links = links != null && links.Count > 0 ? links : null
+        };
         ObjectsData.Objects.Add(obj);
         _objectRegistry.Load(ObjectsData, _classRegistry);
         SaveObjects();

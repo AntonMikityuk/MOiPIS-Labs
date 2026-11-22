@@ -53,3 +53,30 @@ classes:
         type: integer
         min: 1
         max: 21
+
+
+  - id: order
+    title: Заказ
+    parameters:
+      - id: designation
+        title: Обозначение
+        type: string
+      - id: amount
+        title: Сумма
+        type: integer
+        min: 1
+        max: 100000
+
+  - id: company
+    title: Фирма
+    parameters:
+      - id: name
+        title: Название
+        type: string
+
+  - id: notification
+    title: Уведомление
+    parameters:
+      - id: text
+        title: Текст
+        type: string

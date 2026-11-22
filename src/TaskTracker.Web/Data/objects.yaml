@@ -44,3 +44,43 @@ objects:
     priority: 3
     estimated_hours: 20
     story_points: 8
+- id: order-1
+  class: order
+  values:
+    designation: "ЗК-001"
+    amount: 5000
+  links:
+    customer:
+    - company-1
+    watchers:
+    - notification-1
+- id: order-2
+  class: order
+  values:
+    designation: "ЗК-002"
+    amount: 3000
+  links:
+    customer:
+    - company-1
+    - company-2
+- id: company-1
+  class: company
+  values:
+    name: "Заказчик № 1"
+  links:
+    orders:
+    - order-1
+- id: company-2
+  class: company
+  values:
+    name: "Заказчик № 2"
+  links:
+    orders:
+    - order-1
+- id: notification-1
+  class: notification
+  values:
+    text: "Уведомление о возврате заказа"
+  links:
+    orders:
+    - order-1

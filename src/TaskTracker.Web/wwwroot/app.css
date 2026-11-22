@@ -48,3 +48,26 @@ code {
 .params-table td:last-child {
     word-break: break-word;
 }
+
+.objects-table {
+    width: 100% !important;
+    min-width: 100%;
+}
+
+.objects-table td {
+    word-break: break-word;
+    vertical-align: top;
+}
+
+.card-body.table-responsive {
+    padding-left: 1rem;
+    padding-right: 1rem;
+}
+
+.badge.bg-outline-secondary {
+    color: #6c757d;
+    background-color: transparent !important;
+    border: 1px solid #6c757d;
+    font-weight: normal;
+    font-size: 0.8em;
+}
