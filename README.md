@@ -1,6 +1,6 @@
-# Задание 3-1-1. Приёмы моделирования бизнес-логики
+# Задания 3-1-1 и 3-1-2. Приёмы моделирования бизнес-логики
 
-**Вариант 4** - Жизненный цикл задачи в системе управления проектами
+**Вариант 4** - Жизненный цикл задачи в системе управления проектами + Взаимодействие процессов
 
 ---
 
@@ -101,16 +101,36 @@ Labs/
     │   │   ├── Message.cs                      # Сообщение (event + data)
     │   │   └── StateMachineService.cs          # Сервис-КА с очередью сообщений
     │   └── YamlLoader.cs                       # Загрузка YAML-конфигурации
-    └── TaskTracker.ProcessEngine.Tests/        # xUnit-тесты (39 сценариев)
+    ├── TaskTracker.Web/                         # Blazor Server GUI (net9.0, Bootstrap 5)
+    │   ├── Services/
+    │   │   └── ProcessEngineService.cs         # Singleton-обёртка: многошаблонный режим
+    │   ├── Components/Pages/
+    │   │   └── Home.razor                      # Главная страница: объекты, связи, аудит-лог
+    │   └── Data/                               # YAML-данные (оба сценария: 3-1-1 + 3-1-2)
+    │       ├── classes.yaml                    # Все классы (task/bug/feature + order/company/notification)
+    │       ├── users.yaml                      # Все роли и пользователи
+    │       ├── objects.yaml                    # Все объекты (с links для interaction)
+    │       ├── task_lifecycle.yaml             # Шаблон задачи (3-1-1)
+    │       ├── order_lifecycle.yaml            # Шаблон заказа (3-1-2)
+    │       ├── company_lifecycle.yaml          # Шаблон заказчика (3-1-2)
+    │       └── notification_lifecycle.yaml     # Шаблон уведомления (3-1-2)
+    └── TaskTracker.ProcessEngine.Tests/        # xUnit-тесты (49 сценариев)
         ├── ProcessEngineTests.cs               # 20 тестов движка процессов
         ├── StateMachineServiceTests.cs         # 19 тестов сервиса-КА
+        ├── InteractionTests.cs                 # 5 тестов взаимодействия процессов (3-1-2)
         ├── ServiceLogFixture.cs                # Фикстура логирования в файл
         └── TestData/
             ├── classes.yaml                    # 3 класса с наследованием (+ default-значения)
             ├── users.yaml                      # 4 роли, 4 пользователя
             ├── objects.yaml                    # 6 готовых объектов
             ├── task_lifecycle.yaml             # Шаблон жизненного цикла задачи
-            └── ambiguous_template.yaml         # Шаблон для теста неоднозначности
+            ├── ambiguous_template.yaml         # Шаблон для теста неоднозначности
+            ├── interaction_classes.yaml        # Классы 3-1-2: order, company, notification
+            ├── interaction_users.yaml          # Роли/пользователи 3-1-2: manager, inspector
+            ├── interaction_objects.yaml        # Объекты 3-1-2 с именованными связями (links)
+            ├── order_lifecycle.yaml            # Шаблон заказа (emit/on_event, process-предикаты)
+            ├── company_lifecycle.yaml          # Шаблон проверки заказчика (emit customer_changed)
+            └── notification_lifecycle.yaml     # Шаблон уведомления (on_event order_returned)
 ```
 
 ### 3.2 Применённые паттерны проектирования
@@ -602,11 +622,129 @@ svc.ProcessAll();
 // Состояние: "done", Data: {assignee=ivan, progress=завершено, result=success}
 ```
 
-## 7. Тестирование
+## 7. Задание 3-1-2: Взаимодействие процессов
 
-Всего 39 тестов на xUnit (20 для ProcessEngine + 19 для StateMachineService).
+### 7.1 Постановка задачи
 
-### 7.1 Тесты ProcessEngine (20 сценариев)
+Расширение движка ProcessEngine средствами координации нескольких процессов:
+- **Именованные связи (links)** — направленные связи между объектами (имя связи → список id)
+- **Предикаты по связанным процессам** — проверка state/last_action связанных объектов (aggregate: all/any)
+- **События (emit/on_event)** — автоматические переходы при изменении связанных объектов
+- **Расширенный аудит-лог** — Id, TriggeredBy (трассировка), EventName, SourceObject
+
+### 7.2 Предметная область
+
+Демо-сценарий: Заказ + Проверка заказчика + Уведомление.
+
+**Классы:**
+
+| Класс | Параметры |
+|-------|-----------|
+| Заказ (order) | designation (string), amount (int, 1-100000) |
+| Фирма (company) | name (string) |
+| Уведомление (notification) | text (string) |
+
+**Роли и пользователи:**
+
+| Пользователь | Роль | Работает с |
+|---|---|---|
+| Менеджер А. (manager-1) | manager | Заказы, Уведомления |
+| Проверяющий Б. (inspector-1) | inspector | Фирмы |
+
+**Объекты и связи:**
+
+| Объект | Класс | Связи |
+|--------|-------|-------|
+| order-1 | order | customer → [company-1], watchers → [notification-1] |
+| order-2 | order | customer → [company-1, company-2] |
+| company-1 | company | orders → [order-1] |
+| company-2 | company | orders → [order-1] |
+| notification-1 | notification | orders → [order-1] |
+
+### 7.3 Шаблоны процессов
+
+**Жизненный цикл заказа (order_lifecycle):**
+
+```mermaid
+stateDiagram-v2
+    state "Подготовка" as preparing
+    state "Готов к подтверждению" as ready
+    state "Подтверждён" as confirmed
+
+    [*] --> preparing : start
+    preparing --> ready : submit [amount_valid AND customer_verified AND customer_approved]
+    preparing --> ready : quick_submit [amount_valid AND any_customer_verified]
+    ready --> confirmed : confirm [amount_valid AND customer_verified AND customer_approved]
+    ready --> confirmed : finalize [customer_not_checking]
+    ready --> preparing : return
+    ready --> preparing : on_event customer_changed [emit order_returned → watchers]
+    confirmed --> [*]
+```
+
+| Переход | Условие | Описание |
+|---------|---------|----------|
+| submit | amount_valid + customer_verified (all) + customer_approved (all) | ВСЕ заказчики проверены и одобрены |
+| quick_submit | amount_valid + any_customer_verified (any) | ХОТЯ БЫ ОДИН заказчик проверен |
+| confirm | то же что submit | Финальное подтверждение |
+| finalize | customer_not_checking (all) | Все заказчики НЕ в checking |
+| return | безусловный | Вернуть на доработку |
+| on_event: customer_changed | автоматический | Возврат при изменении заказчика, каскадно шлёт order_returned |
+
+**Проверка заказчика (company_lifecycle):**
+
+```
+Проверка (checking) ←→ Проверен (verified)
+```
+- approve: checking → verified (безусловный)
+- revise: verified → checking (emit: `customer_changed → orders`)
+
+**Уведомление (notification_lifecycle):**
+
+```
+Ожидает (pending) → Сработало (triggered)
+```
+- on_event: order_returned (pending → triggered, source: orders)
+
+### 7.4 Реализация в движке
+
+**Именованные связи:** `ObjectDefinition.Links: Dictionary<string, List<string>>` — загружаются из YAML, сохраняются в ObjectRegistry.
+
+**Process-предикаты:** `PredicateDefinition` с полями Process (имя связи), Field (state | last_action), Operator (= | !=), Value, Aggregate (all | any). Пустая связь → false. Незапущенный процесс → false.
+
+**События:** При успешном переходе с `Emit` движок помещает `EventMessage` в очередь для каждого объекта из указанной связи. Получатель ищет `on_event`-переход, проверяет Source (связь допустимых отправителей) и Condition. Событийные переходы не проверяют роли и не обновляют LastAction. Каскадные события добавляются в конец очереди.
+
+**Расширенный лог:** Событийные записи имеют `User="system"`, `TriggeredBy` содержит Id породившей записи. По цепочке TriggeredBy можно проследить от команды пользователя ко всем порождённым событиям.
+
+### 7.5 Blazor UI (TaskTracker.Web)
+
+Веб-интерфейс адаптирован для работы с несколькими шаблонами:
+
+- **ProcessEngineService** загружает все `*_lifecycle.yaml` из Data/; `Templates` (список), `TemplateRegistry` (поиск по классу)
+- **Шаблоны процессов** — карточка показывает все загруженные шаблоны с подклассами (Баг, Фича → Задача)
+- **Таблица объектов** — колонки: ID, Класс, Параметры, **Связи** (links бейджами), Состояние (из правильного шаблона), Действия (без on_event)
+- **Создание объекта** — поле для ввода links (формат: `имя_связи: id1, id2`)
+- **Аудит-лог** — колонки: #Id, **TriggeredBy** (кликабельный badge), **Событие**, **Источник**, Команда, Пользователь, Объект, Результат, До, После, Причина
+- **Фильтр лога** — Все / Команды / События; событийные записи подсвечены голубым
+
+### 7.6 Демо-сценарий
+
+Подробная пошаговая инструкция по демонстрации — см. `src/TaskTracker.Web/DEMO_3-1-2.md`.
+
+Краткий порядок:
+1. **Запустить** процессы: company-1 (inspector-1), order-1 (manager-1), notification-1 (manager-1)
+2. **submit** у order-1 → ОТКАЗ (company-1 ещё не verified)
+3. **approve** у company-1 → company-1 = verified
+4. **submit** у order-1 → УСПЕХ (order-1 = ready)
+5. **revise** у company-1 → каскад: company-1 → checking, событие customer_changed → order-1 возвращается в preparing, событие order_returned → notification-1 переходит в triggered
+6. Повторно **approve** company-1, **submit** и **confirm** order-1 → финал
+
+В аудит-логе видна полная цепочка причинности через TriggeredBy.
+
+## 8. Тестирование
+
+Всего 49 тестов на xUnit (20 ProcessEngine + 19 StateMachineService + 5 Interaction + 5 доп.).
+
+### 8.1 Тесты ProcessEngine (20 сценариев)
 
 | Категория | Сценарии | Количество |
 |-----------|----------|-----------|
@@ -626,7 +764,7 @@ svc.ProcessAll();
 | Несуществующий объект | Запуск для несуществующего объекта -> отклонён | 1 |
 | Неоднозначность шаблона | Два перехода с выполненными условиями -> ошибка | 1 |
 
-### 7.2 Тесты StateMachineService (19 сценариев)
+### 8.2 Тесты StateMachineService (19 сценариев)
 
 | Категория | Сценарии | Количество |
 |-----------|----------|-----------|
@@ -645,13 +783,24 @@ svc.ProcessAll();
 
 Логи тестов пишутся в `bin/Debug/net9.0/service-tests.log` с разделителями `--- Тест N ---` и описанием каждого шага.
 
+### 8.3 Тесты взаимодействия процессов (5 сценариев, 3-1-2)
+
+| Сценарий | Описание |
+|----------|----------|
+| Отказ зависимого перехода | submit отклонён, пока связанный company не в verified |
+| Успех после изменения связанного | После approve у company submit проходит |
+| Порождение события | revise у company → customer_changed → order возвращается в preparing |
+| Отсутствие событий при отказе | Отклонённый переход не порождает событий |
+| Отказ доставки незапущенному | Событие к незапущенному получателю → rejected, источник НЕ откатывается |
+| Трассировка лога | TriggeredBy связывает команду с порождёнными событиями |
+
 Запуск:
 
 ```
 dotnet test src/TaskTracker.ProcessEngine.Tests
 ```
 
-## 8. Сборка и запуск
+## 9. Сборка и запуск
 
 **Требования**: .NET SDK 9.0
 
