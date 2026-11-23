@@ -705,7 +705,168 @@ stateDiagram-v2
 ```
 - on_event: order_returned (pending → triggered, source: orders)
 
-### 7.4 Реализация в движке
+### 7.4 UML-диаграммы (3-1-2)
+
+#### 7.4.1 Диаграммы состояний
+
+**Жизненный цикл заказа (order_lifecycle):**
+
+```mermaid
+stateDiagram-v2
+    state "Подготовка" as preparing
+    state "Готов к подтверждению" as ready
+    state "Подтверждён" as confirmed
+
+    [*] --> preparing : start (manager)
+
+    preparing --> ready : submit\n[amount_valid AND\ncustomer_verified(all) AND\ncustomer_approved(all)]
+    preparing --> ready : quick_submit\n[amount_valid AND\nany_customer_verified(any)]
+
+    ready --> confirmed : confirm\n[amount_valid AND\ncustomer_verified(all) AND\ncustomer_approved(all)]
+    ready --> confirmed : finalize\n[customer_not_checking(all)]
+    ready --> preparing : return
+    ready --> preparing : «событие» customer_changed\n[emit order_returned → watchers]
+
+    confirmed --> [*]
+```
+
+**Проверка заказчика (company_lifecycle):**
+
+```mermaid
+stateDiagram-v2
+    state "Проверка" as checking
+    state "Проверен" as verified
+
+    [*] --> checking : start (inspector)
+
+    checking --> verified : approve
+    verified --> checking : revise\n[emit customer_changed → orders]
+```
+
+**Уведомление (notification_lifecycle):**
+
+```mermaid
+stateDiagram-v2
+    state "Ожидает" as pending
+    state "Сработало" as triggered
+
+    [*] --> pending : start (manager)
+
+    pending --> triggered : «событие» order_returned\n[source: orders]
+```
+
+**Взаимодействие процессов (общая схема):**
+
+```mermaid
+stateDiagram-v2
+    direction LR
+
+    state "order-1" as order {
+        state "Подготовка" as o_prep
+        state "Готов" as o_ready
+        state "Подтверждён" as o_conf
+        o_prep --> o_ready : submit/quick_submit
+        o_ready --> o_conf : confirm/finalize
+        o_ready --> o_prep : return / customer_changed
+    }
+
+    state "company-1" as company {
+        state "Проверка" as c_check
+        state "Проверен" as c_ver
+        c_check --> c_ver : approve
+        c_ver --> c_check : revise
+    }
+
+    state "notification-1" as notif {
+        state "Ожидает" as n_pend
+        state "Сработало" as n_trig
+        n_pend --> n_trig : order_returned
+    }
+
+    company --> order : customer_changed
+    order --> notif : order_returned
+```
+
+#### 7.4.2 Диаграмма последовательности — каскадное событие
+
+Сценарий: заказ в состоянии `ready`, заказчик в `verified`. Инспектор выполняет `revise` → каскад событий.
+
+```mermaid
+sequenceDiagram
+    participant I as Инспектор (inspector-1)
+    participant PE as ProcessEngine
+    participant C1 as company-1<br/>(verified)
+    participant O1 as order-1<br/>(ready)
+    participant N1 as notification-1<br/>(pending)
+    participant Q as EventQueue
+    participant AL as AuditLog
+
+    I->>PE: Act("inspector-1", "company-1", "revise")
+    PE->>C1: CurrentState = "checking"
+    PE->>AL: Write(#7: revise, accepted, verified→checking)
+    Note over PE: Transition.Emit: customer_changed → orders
+    PE->>Q: Enqueue(customer_changed, src=company-1, target=order-1)
+
+    Note over PE: ProcessEventQueue()
+
+    PE->>Q: Dequeue()
+    Q-->>PE: EventMessage(customer_changed → order-1)
+    PE->>O1: Найти on_event: customer_changed, source: customer
+    Note over PE: company-1 ∈ order-1.links["customer"] ✓
+    PE->>O1: CurrentState = "preparing"
+    PE->>AL: Write(#8: event customer_changed, system, accepted,<br/>ready→preparing, TriggeredBy=#7)
+    Note over PE: Transition.Emit: order_returned → watchers
+    PE->>Q: Enqueue(order_returned, src=order-1, target=notification-1)
+
+    PE->>Q: Dequeue()
+    Q-->>PE: EventMessage(order_returned → notification-1)
+    PE->>N1: Найти on_event: order_returned, source: orders
+    Note over PE: order-1 ∈ notification-1.links["orders"] ✓
+    PE->>N1: CurrentState = "triggered"
+    PE->>AL: Write(#9: event order_returned, system, accepted,<br/>pending→triggered, TriggeredBy=#8)
+
+    Note over PE: Queue пуста → конец
+
+    PE-->>I: OperationResult.Ok("Переход в 'checking'")
+```
+
+#### 7.4.3 Диаграмма последовательности — отказ по process-предикату
+
+Сценарий: менеджер пытается подать заказ (submit), но заказчик ещё не проверен.
+
+```mermaid
+sequenceDiagram
+    participant M as Менеджер (manager-1)
+    participant PE as ProcessEngine
+    participant OR as ObjectRegistry
+    participant TR as TemplateRegistry
+    participant CE as ConditionEvaluator
+    participant O1 as order-1<br/>(preparing)
+    participant C1 as company-1<br/>(checking)
+    participant AL as AuditLog
+
+    M->>PE: Act("manager-1", "order-1", "submit")
+    PE->>OR: GetObject("order-1")
+    OR-->>PE: {class: order, links: {customer: [company-1]}}
+    PE->>TR: GetActingTemplate("order")
+    TR-->>PE: order_lifecycle
+    PE->>PE: Проверка роли: manager ∈ [manager] ✓
+    Note over PE: Кандидат: preparing→ready по submit<br/>Condition: [[amount_valid, customer_verified, customer_approved]]
+
+    PE->>CE: EvaluateCondition(...)
+    CE->>CE: amount_valid: 5000 ∈ [1..100000] → true
+    CE->>CE: customer_verified: process="customer"
+    CE->>PE: GetProcess("company-1")
+    PE-->>CE: {CurrentState: "checking"}
+    Note over CE: checking ≠ verified → false
+    CE-->>PE: false (конъюнкция ложна)
+
+    Note over PE: 0 совпадений → отказ
+    PE->>AL: Write(#4: submit, rejected,<br/>"Условие перехода не выполнено")
+    PE-->>M: OperationResult.Fail("Условие перехода не выполнено")
+```
+
+### 7.5 Реализация в движке
 
 **Именованные связи:** `ObjectDefinition.Links: Dictionary<string, List<string>>` — загружаются из YAML, сохраняются в ObjectRegistry.
 
@@ -715,7 +876,7 @@ stateDiagram-v2
 
 **Расширенный лог:** Событийные записи имеют `User="system"`, `TriggeredBy` содержит Id породившей записи. По цепочке TriggeredBy можно проследить от команды пользователя ко всем порождённым событиям.
 
-### 7.5 Blazor UI (TaskTracker.Web)
+### 7.6 Blazor UI (TaskTracker.Web)
 
 Веб-интерфейс адаптирован для работы с несколькими шаблонами:
 
@@ -726,7 +887,7 @@ stateDiagram-v2
 - **Аудит-лог** — колонки: #Id, **TriggeredBy** (кликабельный badge), **Событие**, **Источник**, Команда, Пользователь, Объект, Результат, До, После, Причина
 - **Фильтр лога** — Все / Команды / События; событийные записи подсвечены голубым
 
-### 7.6 Демо-сценарий
+### 7.7 Демо-сценарий
 
 Подробная пошаговая инструкция по демонстрации — см. `src/TaskTracker.Web/DEMO_3-1-2.md`.
 
