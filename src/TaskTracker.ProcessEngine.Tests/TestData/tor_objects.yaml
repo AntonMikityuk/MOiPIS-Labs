@@ -1,0 +1,81 @@
+objects:
+  - id: ivl-4012
+    class: stationary_ventilator
+    values:
+      model: "Авента-М"
+      manufacturer: "АО «УПЗ»"
+      year: 2022
+      serial_number: "ИВЛ-4012"
+      location: "ОРИТ № 1, палата 3"
+      volume_deviation: 4.2
+    links:
+      sensors: [dk-11]
+      batteries: [bp-04]
+
+  - id: ivl-4087
+    class: stationary_ventilator
+    values:
+      model: "Авента-М"
+      manufacturer: "АО «УПЗ»"
+      year: 2023
+      serial_number: "ИВЛ-4087"
+      location: "ОРИТ № 2, палата 1"
+      volume_deviation: 5.1
+    links:
+      sensors: [dk-18]
+      batteries: [bp-08]
+
+  - id: ivl-5108
+    class: portable_ventilator
+    values:
+      model: "АИВЛ-Д"
+      manufacturer: 'АО «ПО „УОМЗ“»'
+      year: 2023
+      serial_number: "ИВЛ-5108"
+      location: "Бригада скорой помощи № 4"
+      volume_deviation: 8.5
+    links:
+      sensors: [dk-25]
+      batteries: [bp-19]
+
+  - id: dk-11
+    class: oxygen_sensor
+    values:
+      measurement_error: 1.2
+    links:
+      owner: [ivl-4012]
+
+  - id: dk-18
+    class: oxygen_sensor
+    values:
+      measurement_error: 2.0
+    links:
+      owner: [ivl-4087]
+
+  - id: dk-25
+    class: oxygen_sensor
+    values:
+      measurement_error: 1.8
+    links:
+      owner: [ivl-5108]
+
+  - id: bp-04
+    class: battery
+    values:
+      residual_capacity: 92
+    links:
+      owner: [ivl-4012]
+
+  - id: bp-08
+    class: battery
+    values:
+      residual_capacity: 89
+    links:
+      owner: [ivl-4087]
+
+  - id: bp-19
+    class: battery
+    values:
+      residual_capacity: 95
+    links:
+      owner: [ivl-5108]

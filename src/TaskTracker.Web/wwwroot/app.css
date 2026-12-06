@@ -71,3 +71,12 @@ code {
     font-weight: normal;
     font-size: 0.8em;
 }
+
+.modal.d-block {
+    z-index: 1050;
+}
+
+.audit-table th {
+    font-size: 0.85em;
+    white-space: nowrap;
+}

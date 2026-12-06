@@ -1,0 +1,102 @@
+process: ventilator_lifecycle
+title: Жизненный цикл аппарата ИВЛ
+class: ventilator
+create_roles: [engineer, clinic_rep]
+
+actions:
+  - id: start_maintenance
+    title: Начать ТО
+  - id: complete_work
+    title: Завершить работы
+  - id: accept_work
+    title: Принять работы
+  - id: return_to_service
+    title: Вернуть на доработку
+  - id: decommission
+    title: Вывести из эксплуатации
+
+predicates:
+  - id: volume_ok
+    parameter: volume_deviation
+    operator: in_range
+  - id: sensors_serviceable
+    process: sensors
+    field: state
+    operator: "="
+    value: serviceable
+    aggregate: all
+  - id: batteries_serviceable
+    process: batteries
+    field: state
+    operator: "="
+    value: serviceable
+    aggregate: all
+  - id: sensors_error_ok
+    process: sensors
+    parameter: measurement_error
+    operator: in_range
+    aggregate: all
+  - id: batteries_capacity_ok
+    process: batteries
+    parameter: residual_capacity
+    operator: in_range
+    aggregate: all
+
+states:
+  - id: operating
+    title: В эксплуатации
+    initial: true
+    roles: [engineer, clinic_rep]
+  - id: maintenance
+    title: Проведение ТО
+    roles: [engineer]
+  - id: acceptance
+    title: Приёмка
+    roles: [clinic_rep]
+  - id: decommissioned
+    title: Выведен из эксплуатации
+    final: true
+
+transitions:
+  - from: operating
+    action: start_maintenance
+    to: maintenance
+    roles: [engineer]
+    emit:
+      - event: start_maintenance
+        to: sensors
+      - event: start_maintenance
+        to: batteries
+  - from: maintenance
+    action: complete_work
+    to: acceptance
+  - from: acceptance
+    action: accept_work
+    to: operating
+    condition:
+      - [volume_ok, sensors_serviceable, batteries_serviceable, sensors_error_ok, batteries_capacity_ok]
+  - from: acceptance
+    action: return_to_service
+    to: maintenance
+  - from: operating
+    action: decommission
+    to: decommissioned
+    roles: [clinic_rep]
+  - from: operating
+    on_event: component_fault
+    source: sensors
+    to: maintenance
+    emit:
+      - event: start_maintenance
+        to: sensors
+      - event: start_maintenance
+        to: batteries
+  - from: operating
+    on_event: component_fault
+    source: batteries
+    to: maintenance
+    emit:
+      - event: start_maintenance
+        to: sensors
+      - event: start_maintenance
+        to: batteries

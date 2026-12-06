@@ -166,7 +166,7 @@
                 }
                 @if (_lastResult.StateAfter != null && _lastResult.StateAfter != _lastResult.StateBefore)
                 {
-                    <span> -> после: <strong>@Engine.GetStateName(_lastResult.StateAfter, _lastResultClassId ?? "")</strong></span>
+                    <span> → после: <strong>@Engine.GetStateName(_lastResult.StateAfter, _lastResultClassId ?? "")</strong></span>
                 }
             </small>
         }
@@ -237,119 +237,32 @@
                 <tr>
                     <th style="width: 7%">ID</th>
                     <th style="width: 7%">Класс</th>
-                    <th style="width: 30%">Параметры</th>
+                    <th style="width: 25%">Параметры</th>
                     <th style="width: 14%">Связи</th>
                     <th style="width: 10%">Состояние</th>
-                    <th style="width: 32%">Действия</th>
+                    <th style="width: 37%">Действия</th>
                 </tr>
             </thead>
             <tbody>
-                @foreach (var obj in Engine.ObjectsData.Objects)
+                @{
+                    var allObjects = Engine.ObjectsData.Objects;
+                    var parentObjects = allObjects.Where(o => o.Links == null || !o.Links.ContainsKey("owner")).ToList();
+                    var childObjects = allObjects.Where(o => o.Links != null && o.Links.ContainsKey("owner")).ToList();
+                    var orphanChildren = childObjects.Where(c =>
+                        !parentObjects.Any(p => c.Links!["owner"].Contains(p.Id))).ToList();
+                }
+                @foreach (var obj in parentObjects)
                 {
-                    var process = Engine.GetProcess(obj.Id);
-                    var classDef = Engine.ClassesData.Classes.FirstOrDefault(c => c.Id == obj.Class);
-                    <tr>
-                        <td><code>@obj.Id</code></td>
-                        <td>
-                            @(classDef?.Title ?? obj.Class)
-                            <div class="small text-muted">@obj.Class</div>
-                        </td>
-                        <td>
-                            @if (obj.Values != null && obj.Values.Any())
-                            {
-                                <table class="params-table">
-                                    <tbody>
-                                        @foreach (var kv in obj.Values)
-                                        {
-                                            <tr>
-                                                <td>@kv.Key</td>
-                                                <td>@(kv.Value?.ToString() ?? "null")</td>
-                                            </tr>
-                                        }
-                                    </tbody>
-                                </table>
-                            }
-                            else
-                            {
-                                <span class="text-muted">--</span>
-                            }
-                        </td>
-                        <td>
-                            @if (obj.Links != null && obj.Links.Any())
-                            {
-                                @foreach (var link in obj.Links)
-                                {
-                                    <div class="mb-1">
-                                        <small class="text-muted">@link.Key:</small>
-                                        @foreach (var targetId in link.Value)
-                                        {
-                                            <span class="badge bg-outline-secondary border me-1">@targetId</span>
-                                        }
-                                    </div>
-                                }
-                            }
-                            else
-                            {
-                                <span class="text-muted">--</span>
-                            }
-                        </td>
-                        <td>
-                            @if (process != null)
-                            {
-                                var template = Engine.TemplateRegistry.GetActingTemplate(obj.Class);
-                                var stateDef = template?.States.FirstOrDefault(s => s.Id == process.CurrentState);
-                                var isFinal = stateDef?.Final ?? false;
-                                <span class="badge @(isFinal ? "bg-secondary" : "bg-info text-dark")">
-                                    @Engine.GetStateName(process.CurrentState, obj.Class)
-                                </span>
-                                @if (isFinal)
-                                {
-                                    <div class="small text-muted">(финальное)</div>
-                                }
-                            }
-                            else
-                            {
-                                <span class="text-muted">Не запущен</span>
-                            }
-                        </td>
-                        <td>
-                            @if (process == null)
-                            {
-                                <button class="btn btn-sm btn-success me-1"
-                                        disabled="@(_selectedUser == "")"
-                                        @onclick="() => DoStart(obj.Id)">
-                                    Запустить
-                                </button>
-                            }
-                            else
-                            {
-                                var actions = Engine.GetAvailableActions(obj.Id);
-                                @if (actions.Any())
-                                {
-                                    @foreach (var action in actions)
-                                    {
-                                        var aid = action.Id;
-                                        var oid = obj.Id;
-                                        <button class="btn btn-sm btn-outline-primary me-1 mb-1"
-                                                disabled="@(_selectedUser == "")"
-                                                @onclick="() => DoAct(oid, aid)">
-                                            @action.Title
-                                        </button>
-                                    }
-                                }
-                                else
-                                {
-                                    <span class="text-muted">--</span>
-                                }
-                            }
-                            <button class="btn btn-sm btn-outline-warning ms-1"
-                                    disabled="@(_selectedUser == "")"
-                                    title="Редактировать параметры"
-                                    @onclick="() => OpenEdit(obj.Id)">
-                                ✏
-                            </button>
-                        </td>
-                    </tr>
+                    @RenderObjectRow(obj, false)
+                    var children = childObjects.Where(c => c.Links!["owner"].Contains(obj.Id)).ToList();
+                    foreach (var child in children)
+                    {
+                        @RenderObjectRow(child, true)
+                    }
+                }
+                @foreach (var obj in orphanChildren)
+                {
+                    @RenderObjectRow(obj, true)
                 }
             </tbody>
         </table>
@@ -371,25 +284,93 @@
                             {
                                 var pid = p.Id;
                                 var currentVal = editObj.Values?.GetValueOrDefault(pid)?.ToString() ?? "";
+                                var editVal = _editValues.GetValueOrDefault(pid, currentVal);
+                                var validationMsg = ValidateParameter(p, editVal);
                                 <div class="col-md-4">
                                     <label class="form-label small mb-0">
                                         @p.Title <code>@pid</code>
                                         <span class="text-muted">[@p.Type@(p.Min.HasValue || p.Max.HasValue ? $", {p.Min?.ToString() ?? "..."}..{p.Max?.ToString() ?? "..."}" : "")]</span>
                                     </label>
-                                    <input class="form-control form-control-sm"
+                                    <input class="form-control form-control-sm @(validationMsg != null ? "is-invalid" : "")"
                                            placeholder="@currentVal"
-                                           value="@(_editValues.GetValueOrDefault(pid, currentVal))"
+                                           value="@editVal"
                                            @onchange="e => _editValues[pid] = e.Value?.ToString() ?? string.Empty" />
+                                    @if (validationMsg != null)
+                                    {
+                                        <div class="invalid-feedback">@validationMsg</div>
+                                    }
                                 </div>
                             }
                         </div>
-                        <button class="btn btn-warning btn-sm" @onclick="SaveEdit">Сохранить</button>
+                        <button class="btn btn-warning btn-sm" @onclick="SaveEdit"
+                                disabled="@HasValidationErrors()">Сохранить</button>
                     </div>
                 </div>
             }
         }
     </div>
 </div>
+
+@if (_showMetadataModal)
+{
+    <div class="modal d-block" tabindex="-1" style="background-color: rgba(0,0,0,0.5);">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">Метаданные команды</h5>
+                    <button type="button" class="btn-close" @onclick="CloseMetadataModal"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="small text-muted mb-3">
+                        Объект: <code>@_metaObjectId</code>, Действие: <strong>@Engine.GetActionName(_metaActionId ?? "", _metaClassId ?? "")</strong>
+                    </p>
+                    <div class="mb-3">
+                        <label class="form-label">Дата</label>
+                        <input type="date" class="form-control form-control-sm" value="@_metaDate" @onchange="e => _metaDate = e.Value?.ToString() ?? string.Empty" />
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label">Вид работ</label>
+                        <input class="form-control form-control-sm" @bind="_metaWorkType" placeholder="Плановое ТО, калибровка..." />
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label">Замечания</label>
+                        <textarea class="form-control form-control-sm" rows="2" @bind="_metaRemarks"></textarea>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label">Запчасти</label>
+                        <input class="form-control form-control-sm" @bind="_metaSpareParts" placeholder="Датчик O2, фильтр..." />
+                    </div>
+                    <h6 class="small fw-bold">Дополнительные поля:</h6>
+                    @for (int i = 0; i < _metaExtraKeys.Count; i++)
+                    {
+                        var idx = i;
+                        <div class="row g-2 mb-2">
+                            <div class="col-5">
+                                <input class="form-control form-control-sm" placeholder="Ключ"
+                                       value="@_metaExtraKeys[idx]"
+                                       @onchange="e => _metaExtraKeys[idx] = e.Value?.ToString() ?? string.Empty" />
+                            </div>
+                            <div class="col-5">
+                                <input class="form-control form-control-sm" placeholder="Значение"
+                                       value="@_metaExtraValues[idx]"
+                                       @onchange="e => _metaExtraValues[idx] = e.Value?.ToString() ?? string.Empty" />
+                            </div>
+                            <div class="col-2">
+                                <button class="btn btn-sm btn-outline-danger" @onclick="() => RemoveMetaExtra(idx)">×</button>
+                            </div>
+                        </div>
+                    }
+                    <button class="btn btn-sm btn-outline-secondary" @onclick="AddMetaExtra">+ Поле</button>
+                </div>
+                <div class="modal-footer">
+                    <button class="btn btn-secondary btn-sm" @onclick="CloseMetadataModal">Отмена</button>
+                    <button class="btn btn-primary btn-sm" @onclick="SubmitWithMetadata">Выполнить без метаданных</button>
+                    <button class="btn btn-success btn-sm" @onclick="SubmitWithMetadataFilled">Выполнить с метаданными</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
 
 <div class="card">
     <div class="card-header d-flex justify-content-between align-items-center">
@@ -418,17 +399,16 @@
             <table class="table table-sm table-striped audit-table">
                 <thead>
                     <tr>
-                        <th style="width: 3%">#Id</th>
-                        <th style="width: 3%">TriggeredBy</th>
-                        <th style="width: 7%">Событие</th>
-                        <th style="width: 7%">Источник</th>
-                        <th style="width: 18%">Команда</th>
-                        <th style="width: 8%">Пользователь</th>
-                        <th style="width: 7%">Объект</th>
-                        <th style="width: 7%">Результат</th>
-                        <th style="width: 8%">До</th>
-                        <th style="width: 8%">После</th>
-                        <th style="width: 24%">Причина отказа</th>
+                        <th>#Id</th>
+                        <th>Команда</th>
+                        <th>Объект</th>
+                        <th>Пользователь</th>
+                        <th>До → После</th>
+                        <th>Результат</th>
+                        <th>Метаданные</th>
+                        <th>TriggeredBy</th>
+                        <th>Событие</th>
+                        <th>Источник</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -436,19 +416,72 @@
                     {
                         var entry = entries[i];
                         var isEvent = entry.User == "system";
-                        var rowClass = isEvent ? "table-info" :
-                            entry.Result == "rejected" ? "table-danger" :
-                            entry.Result == "error" ? "table-warning" : "";
+                        var rowClass = entry.Result == "accepted" ? "table-success" :
+                            entry.Result == "rejected" ? "table-warning" :
+                            entry.Result == "error" ? "table-danger" :
+                            isEvent ? "table-info" : "";
+                        var entryId = entry.Id;
                         <tr class="@rowClass">
                             <td><strong>@entry.Id</strong></td>
+                            <td class="audit-command"><code>@FormatCommand(entry.Command)</code></td>
+                            <td><code>@entry.Object</code></td>
+                            <td>
+                                @if (isEvent)
+                                {
+                                    <span class="badge bg-info text-dark">system</span>
+                                }
+                                else
+                                {
+                                    @entry.User
+                                }
+                            </td>
+                            <td>
+                                @(entry.StateBefore ?? "--") → @(entry.StateAfter ?? "--")
+                            </td>
+                            <td>
+                                <span class="badge @(entry.Result == "accepted" ? "bg-success" : entry.Result == "rejected" ? "bg-warning text-dark" : "bg-danger")">
+                                    @entry.Result
+                                </span>
+                                @if (entry.Reason != null)
+                                {
+                                    <div class="small text-danger">@entry.Reason</div>
+                                }
+                            </td>
+                            <td>
+                                @if (entry.Metadata != null && entry.Metadata.Count > 0)
+                                {
+                                    @if (_expandedLogEntries.Contains(entryId))
+                                    {
+                                        <div class="small">
+                                            @foreach (var kv in entry.Metadata)
+                                            {
+                                                <div><strong>@kv.Key:</strong> @(kv.Value?.ToString() ?? "null")</div>
+                                            }
+                                        </div>
+                                        <button class="btn btn-sm btn-link p-0" @onclick="() => ToggleLogEntry(entryId)">свернуть</button>
+                                    }
+                                    else
+                                    {
+                                        @foreach (var kv in entry.Metadata.Take(2))
+                                        {
+                                            <span class="badge bg-light text-dark border me-1 small">@kv.Key</span>
+                                        }
+                                        @if (entry.Metadata.Count > 2)
+                                        {
+                                            <span class="badge bg-light text-dark border small">+@(entry.Metadata.Count - 2)</span>
+                                        }
+                                        <button class="btn btn-sm btn-link p-0" @onclick="() => ToggleLogEntry(entryId)">...</button>
+                                    }
+                                }
+                                else
+                                {
+                                    <span class="text-muted">--</span>
+                                }
+                            </td>
                             <td>
                                 @if (entry.TriggeredBy.HasValue)
                                 {
-                                    <a href="javascript:void(0)" class="badge bg-warning text-dark text-decoration-none"
-                                       title="Порождено записью #@entry.TriggeredBy"
-                                       @onclick="() => ScrollToLogEntry(entry.TriggeredBy.Value)">
-                                        #@entry.TriggeredBy
-                                    </a>
+                                    <span class="badge bg-warning text-dark">#@entry.TriggeredBy</span>
                                 }
                                 else
                                 {
@@ -475,26 +508,6 @@
                                     <span class="text-muted">--</span>
                                 }
                             </td>
-                            <td class="audit-command"><code>@System.Text.Json.JsonSerializer.Serialize(entry.Command)</code></td>
-                            <td>
-                                @if (isEvent)
-                                {
-                                    <span class="badge bg-info text-dark">system</span>
-                                }
-                                else
-                                {
-                                    @entry.User
-                                }
-                            </td>
-                            <td><code>@entry.Object</code></td>
-                            <td>
-                                <span class="badge @(entry.Result == "accepted" ? "bg-success" : entry.Result == "rejected" ? "bg-danger" : "bg-warning text-dark")">
-                                    @entry.Result
-                                </span>
-                            </td>
-                            <td>@(entry.StateBefore != null ? entry.StateBefore : "--")</td>
-                            <td>@(entry.StateAfter != null ? entry.StateAfter : "--")</td>
-                            <td class="@(entry.Reason != null ? "fw-bold text-danger" : "")">@(entry.Reason ?? "--")</td>
                         </tr>
                     }
                 </tbody>
@@ -515,6 +528,7 @@
     private bool _showCreateUser;
     private bool _showCreateObject;
     private string _logFilter = "all";
+    private HashSet<int> _expandedLogEntries = new();
 
     private string _newUserId = "";
     private string _newUserName = "";
@@ -528,6 +542,156 @@
     private string? _editingObjectId;
     private Dictionary<string, string> _editValues = new();
 
+    // Metadata modal state
+    private bool _showMetadataModal;
+    private string? _metaObjectId;
+    private string? _metaActionId;
+    private string? _metaClassId;
+    private string _metaDate = "";
+    private string _metaWorkType = "";
+    private string _metaRemarks = "";
+    private string _metaSpareParts = "";
+    private List<string> _metaExtraKeys = new();
+    private List<string> _metaExtraValues = new();
+
+    private void ToggleLogEntry(int id)
+    {
+        if (!_expandedLogEntries.Remove(id))
+            _expandedLogEntries.Add(id);
+    }
+
+    private RenderFragment RenderObjectRow(ObjectDefinition obj, bool isChild) => __builder =>
+    {
+        var process = Engine.GetProcess(obj.Id);
+        var classDef = Engine.ClassesData.Classes.FirstOrDefault(c => c.Id == obj.Class);
+        <tr class="@(isChild ? "table-light" : "")">
+            <td>
+                @if (isChild)
+                {
+                    <span class="text-muted me-1">└</span>
+                }
+                <code>@obj.Id</code>
+            </td>
+            <td>
+                @(classDef?.Title ?? obj.Class)
+                <div class="small text-muted">@obj.Class</div>
+            </td>
+            <td>
+                @if (obj.Values != null && obj.Values.Any())
+                {
+                    <table class="params-table">
+                        <tbody>
+                            @foreach (var kv in obj.Values)
+                            {
+                                <tr>
+                                    <td>@kv.Key</td>
+                                    <td>@(kv.Value?.ToString() ?? "null")</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                }
+                else
+                {
+                    <span class="text-muted">--</span>
+                }
+            </td>
+            <td>
+                @if (obj.Links != null && obj.Links.Any())
+                {
+                    @foreach (var link in obj.Links)
+                    {
+                        <div class="mb-1">
+                            <small class="text-muted">@link.Key:</small>
+                            @foreach (var targetId in link.Value)
+                            {
+                                <span class="badge bg-outline-secondary border me-1">@targetId</span>
+                            }
+                        </div>
+                    }
+                }
+                else
+                {
+                    <span class="text-muted">--</span>
+                }
+            </td>
+            <td>
+                @if (process != null)
+                {
+                    var template = Engine.TemplateRegistry.GetActingTemplate(obj.Class);
+                    var stateDef = template?.States.FirstOrDefault(s => s.Id == process.CurrentState);
+                    var isFinal = stateDef?.Final ?? false;
+                    <span class="badge @(isFinal ? "bg-secondary" : "bg-info text-dark")">
+                        @Engine.GetStateName(process.CurrentState, obj.Class)
+                    </span>
+                    @if (isFinal)
+                    {
+                        <div class="small text-muted">(финальное)</div>
+                    }
+                }
+                else
+                {
+                    <span class="text-muted">Не запущен</span>
+                }
+            </td>
+            <td>
+                @if (process == null)
+                {
+                    <button class="btn btn-sm btn-success me-1"
+                            disabled="@(_selectedUser == "")"
+                            @onclick="() => DoStart(obj.Id)">
+                        Запустить
+                    </button>
+                }
+                else
+                {
+                    var actions = _selectedUser != ""
+                        ? Engine.GetAvailableActionsForUser(obj.Id, _selectedUser)
+                        : Engine.GetAvailableActions(obj.Id);
+                    @if (actions.Any())
+                    {
+                        @foreach (var action in actions)
+                        {
+                            var aid = action.Id;
+                            var oid = obj.Id;
+                            <button class="btn btn-sm btn-outline-primary me-1 mb-1"
+                                    disabled="@(_selectedUser == "")"
+                                    @onclick="() => OpenMetadataModal(oid, aid)">
+                                @action.Title
+                            </button>
+                        }
+                    }
+                    else
+                    {
+                        <span class="text-muted small">нет доступных действий</span>
+                    }
+                }
+                <button class="btn btn-sm btn-outline-warning ms-1"
+                        disabled="@(_selectedUser == "")"
+                        title="Редактировать параметры"
+                        @onclick="() => OpenEdit(obj.Id)">
+                    ✏
+                </button>
+            </td>
+        </tr>
+    };
+
+    private string FormatCommand(object command)
+    {
+        var json = System.Text.Json.JsonSerializer.Serialize(command);
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            var type = root.TryGetProperty("type", out var t) ? t.GetString() : null;
+            var action = root.TryGetProperty("action", out var a) ? a.GetString() : null;
+            if (type != null && action != null) return $"{type}: {action}";
+            if (type != null) return type;
+        }
+        catch { }
+        return json;
+    }
+
     private void DoStart(string objectId)
     {
         if (_selectedUser == "") return;
@@ -536,12 +700,68 @@
         _lastResult = Engine.Start(_selectedUser, objectId);
     }
 
-    private void DoAct(string objectId, string actionId)
+    private void OpenMetadataModal(string objectId, string actionId)
     {
-        if (_selectedUser == "") return;
+        _metaObjectId = objectId;
+        _metaActionId = actionId;
         var obj = Engine.GetObjectById(objectId);
-        _lastResultClassId = obj?.Class;
-        _lastResult = Engine.Act(_selectedUser, objectId, actionId);
+        _metaClassId = obj?.Class;
+        _metaDate = DateTime.Now.ToString("yyyy-MM-dd");
+        _metaWorkType = "";
+        _metaRemarks = "";
+        _metaSpareParts = "";
+        _metaExtraKeys = new();
+        _metaExtraValues = new();
+        _showMetadataModal = true;
+    }
+
+    private void CloseMetadataModal()
+    {
+        _showMetadataModal = false;
+    }
+
+    private void AddMetaExtra()
+    {
+        _metaExtraKeys.Add("");
+        _metaExtraValues.Add("");
+    }
+
+    private void RemoveMetaExtra(int index)
+    {
+        _metaExtraKeys.RemoveAt(index);
+        _metaExtraValues.RemoveAt(index);
+    }
+
+    private Dictionary<string, object?>? BuildMetadata()
+    {
+        var meta = new Dictionary<string, object?>();
+        if (!string.IsNullOrWhiteSpace(_metaDate)) meta["дата"] = _metaDate;
+        if (!string.IsNullOrWhiteSpace(_metaWorkType)) meta["вид_работ"] = _metaWorkType;
+        if (!string.IsNullOrWhiteSpace(_metaRemarks)) meta["замечания"] = _metaRemarks;
+        if (!string.IsNullOrWhiteSpace(_metaSpareParts)) meta["запчасти"] = _metaSpareParts;
+        for (int i = 0; i < _metaExtraKeys.Count; i++)
+        {
+            var key = _metaExtraKeys[i].Trim();
+            if (!string.IsNullOrEmpty(key))
+                meta[key] = _metaExtraValues[i];
+        }
+        return meta.Count > 0 ? meta : null;
+    }
+
+    private void SubmitWithMetadata()
+    {
+        if (_selectedUser == "" || _metaObjectId == null || _metaActionId == null) return;
+        _lastResultClassId = _metaClassId;
+        _lastResult = Engine.Act(_selectedUser, _metaObjectId, _metaActionId);
+        _showMetadataModal = false;
+    }
+
+    private void SubmitWithMetadataFilled()
+    {
+        if (_selectedUser == "" || _metaObjectId == null || _metaActionId == null) return;
+        _lastResultClassId = _metaClassId;
+        _lastResult = Engine.Act(_selectedUser, _metaObjectId, _metaActionId, BuildMetadata());
+        _showMetadataModal = false;
     }
 
     private void ToggleRole(string roleId, bool isChecked)
@@ -632,6 +852,42 @@
         _editValues = new();
     }
 
+    private string? ValidateParameter(ParameterDefinition p, string value)
+    {
+        if (string.IsNullOrEmpty(value)) return null;
+        switch (p.Type)
+        {
+            case ParameterType.Integer:
+                if (!int.TryParse(value, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var iv))
+                    return "Ожидается целое число";
+                if (p.Min.HasValue && iv < (int)p.Min.Value) return $"Меньше минимума ({p.Min})";
+                if (p.Max.HasValue && iv > (int)p.Max.Value) return $"Больше максимума ({p.Max})";
+                break;
+            case ParameterType.Decimal:
+                if (!decimal.TryParse(value, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var dv))
+                    return "Ожидается число";
+                if (p.Min.HasValue && dv < p.Min.Value) return $"Меньше минимума ({p.Min})";
+                if (p.Max.HasValue && dv > p.Max.Value) return $"Больше максимума ({p.Max})";
+                break;
+        }
+        return null;
+    }
+
+    private bool HasValidationErrors()
+    {
+        if (_editingObjectId == null) return false;
+        var obj = Engine.GetObjectById(_editingObjectId);
+        if (obj == null) return false;
+        var parameters = Engine.GetClassParameters(obj.Class);
+        foreach (var p in parameters)
+        {
+            var currentVal = obj.Values?.GetValueOrDefault(p.Id)?.ToString() ?? "";
+            var editVal = _editValues.GetValueOrDefault(p.Id, currentVal);
+            if (ValidateParameter(p, editVal) != null) return true;
+        }
+        return false;
+    }
+
     private void SaveEdit()
     {
         if (_editingObjectId == null || _selectedUser == "") return;
@@ -663,10 +919,5 @@
 
         _editingObjectId = null;
         _editValues = new();
-    }
-
-    private void ScrollToLogEntry(int entryId)
-    {
-        // Visual highlight only — no JS interop needed for basic Blazor
     }
 }

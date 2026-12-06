@@ -1,0 +1,48 @@
+process: sensor_lifecycle
+title: Жизненный цикл датчика кислорода
+class: oxygen_sensor
+create_roles: [engineer]
+
+actions:
+  - id: detect_fault
+    title: Зафиксировать неисправность
+  - id: calibrate
+    title: Выполнить калибровку
+
+predicates:
+  - id: error_ok
+    parameter: measurement_error
+    operator: in_range
+
+states:
+  - id: serviceable
+    title: Датчик исправен
+    initial: true
+    roles: [engineer]
+  - id: fault
+    title: Неисправен
+    roles: [engineer]
+  - id: calibration
+    title: Калибровка
+    roles: [engineer]
+
+transitions:
+  - from: serviceable
+    action: detect_fault
+    to: fault
+    emit:
+      - event: component_fault
+        to: owner
+  - from: calibration
+    action: calibrate
+    to: serviceable
+    condition:
+      - [error_ok]
+  - from: serviceable
+    on_event: start_maintenance
+    source: owner
+    to: calibration
+  - from: fault
+    on_event: start_maintenance
+    source: owner
+    to: calibration

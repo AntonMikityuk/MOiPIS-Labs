@@ -80,3 +80,61 @@ classes:
       - id: text
         title: Текст
         type: string
+
+
+  - id: ventilator
+    title: Аппарат ИВЛ
+    parameters:
+      - id: model
+        title: Модель (марка)
+        type: string
+      - id: manufacturer
+        title: Изготовитель
+        type: string
+      - id: year
+        title: Год выпуска
+        type: integer
+      - id: serial_number
+        title: Заводской номер
+        type: string
+      - id: location
+        title: Место размещения
+        type: string
+      - id: volume_deviation
+        title: Отклонение подачи объёма (%)
+        type: decimal
+    composition_links: [sensors, batteries]
+
+  - id: stationary_ventilator
+    title: Аппарат ИВЛ стационарный
+    parent: ventilator
+    parameters:
+      - id: volume_deviation
+        title: Отклонение подачи объёма (%)
+        type: decimal
+        max: 10.0
+
+  - id: portable_ventilator
+    title: Аппарат ИВЛ портативный
+    parent: ventilator
+    parameters:
+      - id: volume_deviation
+        title: Отклонение подачи объёма (%)
+        type: decimal
+        max: 15.0
+
+  - id: oxygen_sensor
+    title: Датчик кислорода
+    parameters:
+      - id: measurement_error
+        title: Погрешность измерения (%)
+        type: decimal
+        max: 3.0
+
+  - id: battery
+    title: Блок резервного питания (АКБ)
+    parameters:
+      - id: residual_capacity
+        title: Остаточная ёмкость (%)
+        type: decimal
+        min: 80.0

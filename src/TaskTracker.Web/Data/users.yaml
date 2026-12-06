@@ -11,6 +11,10 @@ roles:
   title: Менеджер
 - id: inspector
   title: Проверяющий
+id: engineer
+  title: Инженер по медтехнике
+- id: clinic_rep
+  title: Представитель клиники
 users:
 - id: anna
   name: Анна К.
@@ -46,3 +50,18 @@ users:
   name: Проверяющий Б.
   roles:
   - inspector
+id: gromov
+  name: Громов Д. А.
+  roles: [engineer]
+- id: titov
+  name: Титов Р. О.
+  roles: [engineer]
+- id: lebedeva
+  name: Лебедева М. С.
+  roles: [clinic_rep]
+- id: sokolova
+  name: Соколова Н. П.
+  roles: [clinic_rep]
+- id: karpov
+  name: Карпов В. Н.
+  roles: [clinic_rep]

@@ -56,8 +56,10 @@ public class ProcessEngineService
         _engine = new TaskTracker.ProcessEngine.Engine.ProcessEngine(_classRegistry, _userRegistry, TemplateRegistry, _objectRegistry, _log);
     }
 
-    public OperationResult Start(string userId, string objectId) => _engine.Start(userId, objectId);
-    public OperationResult Act(string userId, string objectId, string actionId) => _engine.Act(userId, objectId, actionId);
+    public OperationResult Start(string userId, string objectId, Dictionary<string, object?>? metadata = null)
+        => _engine.Start(userId, objectId, metadata);
+    public OperationResult Act(string userId, string objectId, string actionId, Dictionary<string, object?>? metadata = null)
+        => _engine.Act(userId, objectId, actionId, metadata);
     public ProcessInstance? GetProcess(string objectId) => _engine.GetProcess(objectId);
     public List<AuditLogEntry> GetAuditLog() => _log.Entries;
 
@@ -79,6 +81,42 @@ public class ProcessEngineService
             .ToList();
 
         return template.Actions.Where(a => actionIds.Contains(a.Id)).ToList();
+    }
+
+    public List<ActionDefinition> GetAvailableActionsForUser(string objectId, string userId)
+    {
+        var process = _engine.GetProcess(objectId);
+        if (process == null) return [];
+
+        var template = TemplateRegistry.GetActingTemplate(process.TemplateClass);
+        if (template == null) return [];
+
+        var state = template.States.FirstOrDefault(s => s.Id == process.CurrentState);
+        if (state == null || state.Final) return [];
+
+        var userRoles = UsersData.Users.FirstOrDefault(u => u.Id == userId)?.Roles ?? [];
+
+        var actionIds = template.Transitions
+            .Where(t => t.From == process.CurrentState && t.OnEvent == null)
+            .Where(t =>
+            {
+                var roles = t.Roles != null && t.Roles.Count > 0 ? t.Roles : state.Roles;
+                return roles.Any(r => userRoles.Contains(r));
+            })
+            .Select(t => t.Action)
+            .Distinct()
+            .ToList();
+
+        return template.Actions.Where(a => actionIds.Contains(a.Id)).ToList();
+    }
+
+    public string? GetParentObjectId(string objectId)
+    {
+        var obj = GetObjectById(objectId);
+        if (obj?.Links == null) return null;
+        if (obj.Links.TryGetValue("owner", out var owners) && owners.Count > 0)
+            return owners[0];
+        return null;
     }
 
     public string GetStateName(string stateId, string classId)
@@ -152,9 +190,9 @@ public class ProcessEngineService
         return null;
     }
 
-    public OperationResult EditParameter(string userId, string objectId, string parameterId, object? newValue)
+    public OperationResult EditParameter(string userId, string objectId, string parameterId, object? newValue, Dictionary<string, object?>? metadata = null)
     {
-        var result = _engine.EditParameter(userId, objectId, parameterId, newValue);
+        var result = _engine.EditParameter(userId, objectId, parameterId, newValue, metadata);
         if (result.Success)
         {
             var registryObj = _objectRegistry.GetObject(objectId);

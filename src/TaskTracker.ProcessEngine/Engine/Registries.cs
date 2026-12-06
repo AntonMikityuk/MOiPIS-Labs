@@ -67,6 +67,19 @@ public class ClassRegistry
         }
         return result;
     }
+
+    public List<string> GetEffectiveCompositionLinks(string classId)
+    {
+        var result = new HashSet<string>();
+        foreach (var id in GetInheritanceChain(classId))
+        {
+            var cls = GetClass(id);
+            if (cls.CompositionLinks != null)
+                foreach (var link in cls.CompositionLinks)
+                    result.Add(link);
+        }
+        return result.ToList();
+    }
 }
 
 /// <summary>
@@ -161,6 +174,30 @@ public class ObjectRegistry
                 Values = values,
                 Links = raw.Links
             };
+        }
+
+        var compositionOwner = new Dictionary<string, string>();
+        foreach (var obj in _objects.Values)
+        {
+            var compLinks = classes.GetEffectiveCompositionLinks(obj.Class);
+            if (compLinks.Count == 0 || obj.Links == null) continue;
+            foreach (var linkName in compLinks)
+            {
+                if (!obj.Links.TryGetValue(linkName, out var targets)) continue;
+                foreach (var targetId in targets)
+                {
+                    if (compositionOwner.TryGetValue(targetId, out var existingOwner))
+                    {
+                        if (existingOwner != obj.Id)
+                            throw new InvalidOperationException(
+                                $"Нарушение композиции: объект '{targetId}' принадлежит и '{existingOwner}', и '{obj.Id}'");
+                    }
+                    else
+                    {
+                        compositionOwner[targetId] = obj.Id;
+                    }
+                }
+            }
         }
     }
 

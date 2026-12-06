@@ -33,34 +33,34 @@ public class ProcessEngine
     /// <summary>
     /// Запустить процесс над существующим объектом
     /// </summary>
-    public OperationResult Start(string userId, string objectId)
+    public OperationResult Start(string userId, string objectId, Dictionary<string, object?>? metadata = null)
     {
         if (!_users.Exists(userId))
-            return Log("start", userId, objectId, null, "rejected", "Пользователь не найден");
+            return Log("start", userId, objectId, null, "rejected", "Пользователь не найден", metadata: metadata);
 
         var obj = _objects.GetObject(objectId);
         if (obj == null)
-            return Log("start", userId, objectId, null, "rejected", "Объект не найден");
+            return Log("start", userId, objectId, null, "rejected", "Объект не найден", metadata: metadata);
 
         if (_processes.ContainsKey(objectId))
         {
             var cur = _processes[objectId].CurrentState;
-            return Log("start", userId, objectId, cur, "rejected", "Процесс над объектом уже запущен", cur);
+            return Log("start", userId, objectId, cur, "rejected", "Процесс над объектом уже запущен", cur, metadata: metadata);
         }
 
         var template = _templates.GetActingTemplate(obj.Class);
         if (template == null)
             return Log("start", userId, objectId, null, "rejected",
-                $"Для класса '{obj.Class}' нет шаблона процесса");
+                $"Для класса '{obj.Class}' нет шаблона процесса", metadata: metadata);
 
         if (!_users.HasAnyRole(userId, template.CreateRoles))
             return Log("start", userId, objectId, null, "rejected",
-                $"Требуется роль для запуска: {string.Join(" или ", template.CreateRoles)}");
+                $"Требуется роль для запуска: {string.Join(" или ", template.CreateRoles)}", metadata: metadata);
 
         var initial = template.States.FirstOrDefault(s => s.Initial);
         if (initial == null)
             return Log("start", userId, objectId, null, "error",
-                "В шаблоне нет начального состояния");
+                "В шаблоне нет начального состояния", metadata: metadata);
 
         _processes[objectId] = new ProcessInstance
         {
@@ -69,57 +69,67 @@ public class ProcessEngine
             CurrentState = initial.Id
         };
 
-        return Log("start", userId, objectId, null, "accepted", "Процесс запущен", initial.Id);
+        return Log("start", userId, objectId, null, "accepted", "Процесс запущен", initial.Id, metadata: metadata);
     }
 
     /// <summary>
     /// Выполнить действие над объектом с запущенным процессом
     /// </summary>
-    public OperationResult Act(string userId, string objectId, string actionId)
+    public OperationResult Act(string userId, string objectId, string actionId, Dictionary<string, object?>? metadata = null)
     {
         if (!_users.Exists(userId))
-            return Log("action", userId, objectId, null, "rejected", "Пользователь не найден", action: actionId);
+            return Log("action", userId, objectId, null, "rejected", "Пользователь не найден", action: actionId, metadata: metadata);
 
         var obj = _objects.GetObject(objectId);
         if (obj == null)
-            return Log("action", userId, objectId, null, "rejected", "Объект не найден", action: actionId);
+            return Log("action", userId, objectId, null, "rejected", "Объект не найден", action: actionId, metadata: metadata);
 
         if (!_processes.TryGetValue(objectId, out var instance))
-            return Log("action", userId, objectId, null, "rejected", "Процесс не запущен", action: actionId);
+            return Log("action", userId, objectId, null, "rejected", "Процесс не запущен", action: actionId, metadata: metadata);
 
         var template = _templates.GetActingTemplate(instance.TemplateClass)!;
         var state = template.States.FirstOrDefault(s => s.Id == instance.CurrentState);
         if (state == null)
             return Log("action", userId, objectId, instance.CurrentState, "error",
-                "Текущее состояние не найдено в шаблоне", action: actionId);
+                "Текущее состояние не найдено в шаблоне", action: actionId, metadata: metadata);
 
         if (state.Final)
             return Log("action", userId, objectId, instance.CurrentState, "rejected",
-                "Процесс завершён", action: actionId);
-
-        if (!_users.HasAnyRole(userId, state.Roles))
-            return Log("action", userId, objectId, instance.CurrentState, "rejected",
-                $"Требуется роль: {string.Join(" или ", state.Roles)}", action: actionId);
+                "Процесс завершён", action: actionId, metadata: metadata);
 
         var candidates = template.Transitions
             .Where(t => t.From == state.Id && t.Action == actionId && t.OnEvent == null).ToList();
         if (candidates.Count == 0)
             return Log("action", userId, objectId, instance.CurrentState, "rejected",
-                "Действие не предусмотрено в текущем состоянии", action: actionId);
+                "Действие не предусмотрено в текущем состоянии", action: actionId, metadata: metadata);
+
+        var roleFiltered = candidates
+            .Where(t => t.Roles != null && t.Roles.Count > 0
+                ? _users.HasAnyRole(userId, t.Roles)
+                : _users.HasAnyRole(userId, state.Roles))
+            .ToList();
+        if (roleFiltered.Count == 0)
+        {
+            var allRoles = candidates
+                .SelectMany(t => t.Roles != null && t.Roles.Count > 0 ? t.Roles : state.Roles)
+                .Distinct().ToList();
+            return Log("action", userId, objectId, instance.CurrentState, "rejected",
+                $"Требуется роль: {string.Join(" или ", allRoles)}", action: actionId, metadata: metadata);
+        }
 
         var map = template.Predicates.ToDictionary(p => p.Id);
         var values = obj.Values ?? new Dictionary<string, object?>();
-        var matched = candidates
-            .Where(t => _evaluator.EvaluateCondition(t.Condition, map, obj.Class, values, obj.Links, GetProcess))
+        var matched = roleFiltered
+            .Where(t => _evaluator.EvaluateCondition(t.Condition, map, obj.Class, values, obj.Links, GetProcess, _objects.GetObject))
             .ToList();
 
         if (matched.Count == 0)
             return Log("action", userId, objectId, instance.CurrentState, "rejected",
-                "Условие перехода не выполнено", action: actionId);
+                "Условие перехода не выполнено", action: actionId, metadata: metadata);
 
         if (matched.Count > 1)
             return Log("action", userId, objectId, instance.CurrentState, "error",
-                "Ошибка шаблона: выполнены условия нескольких переходов", action: actionId);
+                "Ошибка шаблона: выполнены условия нескольких переходов", action: actionId, metadata: metadata);
 
         var transition = matched[0];
 
@@ -129,7 +139,7 @@ public class ProcessEngine
             {
                 if (obj.Links == null || !obj.Links.TryGetValue(emit.To, out var targets) || targets.Count == 0)
                     return Log("action", userId, objectId, instance.CurrentState, "rejected",
-                        $"Связь '{emit.To}' для события '{emit.Event}' отсутствует или пуста", action: actionId);
+                        $"Связь '{emit.To}' для события '{emit.Event}' отсутствует или пуста", action: actionId, metadata: metadata);
             }
         }
 
@@ -138,7 +148,7 @@ public class ProcessEngine
         instance.LastAction = actionId;
 
         var result = Log("action", userId, objectId, oldState, "accepted",
-            $"Переход в состояние '{transition.To}'", transition.To, actionId);
+            $"Переход в состояние '{transition.To}'", transition.To, actionId, metadata);
         var triggerLogId = _lastLogEntryId;
 
         if (transition.Emit != null)
@@ -171,14 +181,14 @@ public class ProcessEngine
     /// <summary>
     /// Изменить значение параметра объекта с проверкой типа, диапазона, роли и состояния
     /// </summary>
-    public OperationResult EditParameter(string userId, string objectId, string parameterId, object? newValue)
+    public OperationResult EditParameter(string userId, string objectId, string parameterId, object? newValue, Dictionary<string, object?>? metadata = null)
     {
         if (!_users.Exists(userId))
-            return Log("edit", userId, objectId, null, "rejected", "Пользователь не найден", action: parameterId);
+            return Log("edit", userId, objectId, null, "rejected", "Пользователь не найден", action: parameterId, metadata: metadata);
 
         var obj = _objects.GetObject(objectId);
         if (obj == null)
-            return Log("edit", userId, objectId, null, "rejected", "Объект не найден", action: parameterId);
+            return Log("edit", userId, objectId, null, "rejected", "Объект не найден", action: parameterId, metadata: metadata);
 
         if (_processes.TryGetValue(objectId, out var instance))
         {
@@ -186,10 +196,10 @@ public class ProcessEngine
             var state = template.States.FirstOrDefault(s => s.Id == instance.CurrentState);
             if (state != null && state.Final)
                 return Log("edit", userId, objectId, instance.CurrentState, "rejected",
-                    "Изменение параметров запрещено в конечном состоянии", action: parameterId);
+                    "Изменение параметров запрещено в конечном состоянии", action: parameterId, metadata: metadata);
             if (state != null && !_users.HasAnyRole(userId, state.Roles))
                 return Log("edit", userId, objectId, instance.CurrentState, "rejected",
-                    $"Требуется роль: {string.Join(" или ", state.Roles)}", action: parameterId);
+                    $"Требуется роль: {string.Join(" или ", state.Roles)}", action: parameterId, metadata: metadata);
         }
 
         var effectiveParams = _classes.GetEffectiveParameters(obj.Class);
@@ -197,7 +207,7 @@ public class ProcessEngine
         if (paramDef == null)
             return Log("edit", userId, objectId,
                 _processes.TryGetValue(objectId, out var p) ? p.CurrentState : null,
-                "rejected", $"Параметр '{parameterId}' не определён для класса '{obj.Class}'", action: parameterId);
+                "rejected", $"Параметр '{parameterId}' не определён для класса '{obj.Class}'", action: parameterId, metadata: metadata);
 
         if (newValue != null)
         {
@@ -215,20 +225,9 @@ public class ProcessEngine
             {
                 return Log("edit", userId, objectId,
                     _processes.TryGetValue(objectId, out var p2) ? p2.CurrentState : null,
-                    "rejected", $"Значение не соответствует типу {paramDef.Type}", action: parameterId);
+                    "rejected", $"Значение не соответствует типу {paramDef.Type}", action: parameterId, metadata: metadata);
             }
 
-            if (ConditionEvaluator.TryDecimal(newValue, out var d))
-            {
-                if (paramDef.Min.HasValue && d < paramDef.Min.Value)
-                    return Log("edit", userId, objectId,
-                        _processes.TryGetValue(objectId, out var p3) ? p3.CurrentState : null,
-                        "rejected", $"Значение {d} меньше минимума {paramDef.Min.Value}", action: parameterId);
-                if (paramDef.Max.HasValue && d > paramDef.Max.Value)
-                    return Log("edit", userId, objectId,
-                        _processes.TryGetValue(objectId, out var p4) ? p4.CurrentState : null,
-                        "rejected", $"Значение {d} больше максимума {paramDef.Max.Value}", action: parameterId);
-            }
         }
 
         obj.Values ??= new Dictionary<string, object?>();
@@ -236,7 +235,7 @@ public class ProcessEngine
 
         var currentState = _processes.TryGetValue(objectId, out var proc) ? proc.CurrentState : null;
         return Log("edit", userId, objectId, currentState, "accepted",
-            $"Параметр '{parameterId}' изменён", currentState, parameterId);
+            $"Параметр '{parameterId}' изменён", currentState, parameterId, metadata);
     }
 
     /// <summary>
@@ -320,7 +319,7 @@ public class ProcessEngine
         var map = template.Predicates.ToDictionary(p => p.Id);
         var values = targetObj.Values ?? new Dictionary<string, object?>();
         var matched = sourceValid
-            .Where(t => _evaluator.EvaluateCondition(t.Condition, map, targetObj.Class, values, targetObj.Links, GetProcess))
+            .Where(t => _evaluator.EvaluateCondition(t.Condition, map, targetObj.Class, values, targetObj.Links, GetProcess, _objects.GetObject))
             .ToList();
 
         if (matched.Count == 0)
@@ -383,7 +382,8 @@ public class ProcessEngine
 
     private OperationResult Log(string type, string userId, string objectId,
         string? stateBefore, string result, string message,
-        string? stateAfter = null, string? action = null)
+        string? stateAfter = null, string? action = null,
+        Dictionary<string, object?>? metadata = null)
     {
         stateAfter ??= stateBefore;
 
@@ -399,7 +399,8 @@ public class ProcessEngine
             StateBefore = stateBefore,
             StateAfter = stateAfter,
             Result = result,
-            Reason = result != "accepted" ? message : null
+            Reason = result != "accepted" ? message : null,
+            Metadata = metadata
         });
 
         return result == "accepted"

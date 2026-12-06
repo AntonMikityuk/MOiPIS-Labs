@@ -62,6 +62,9 @@ public class ObjectClassDefinition
     /// Собственные параметры класса (могут переопределять min/max родителя)
     /// </summary>
     public List<ParameterDefinition> Parameters { get; set; } = new();
+
+    [YamlMember(Alias = "composition_links")]
+    public List<string>? CompositionLinks { get; set; }
 }
 
 /// <summary>
@@ -275,6 +278,8 @@ public class TransitionDefinition
     /// Условие в ДНФ (внешний список = дизъюнкция, внутренний = конъюнкция предикатов
     /// </summary>
     public List<List<string>>? Condition { get; set; }
+
+    public List<string>? Roles { get; set; }
 
     /// <summary>
     /// Список событий, порождаемых при успешном переходе (null = переход не порождает событий)

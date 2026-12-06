@@ -1,6 +1,7 @@
-# Задания 3-1-1 и 3-1-2. Приёмы моделирования бизнес-логики
+# Задания 3-1-1, 3-1-2 и 3-2. Приёмы моделирования бизнес-логики
 
 **Вариант 4** - Жизненный цикл задачи в системе управления проектами + Взаимодействие процессов
+**Вариант 1 (3-2)** - ТОиР медицинского оборудования ИВЛ (ГОСТ Р 58451-2019)
 
 ---
 
@@ -106,15 +107,18 @@ Labs/
     │   │   └── ProcessEngineService.cs         # Singleton-обёртка: многошаблонный режим
     │   ├── Components/Pages/
     │   │   └── Home.razor                      # Главная страница: объекты, связи, аудит-лог
-    │   └── Data/                               # YAML-данные (оба сценария: 3-1-1 + 3-1-2)
-    │       ├── classes.yaml                    # Все классы (task/bug/feature + order/company/notification)
-    │       ├── users.yaml                      # Все роли и пользователи
-    │       ├── objects.yaml                    # Все объекты (с links для interaction)
+    │   └── Data/                               # YAML-данные (все сценарии: 3-1-1 + 3-1-2 + 3-2)
+    │       ├── classes.yaml                    # Все классы (task/bug/feature + order/company/notification + ventilator/sensor/battery)
+    │       ├── users.yaml                      # Все роли и пользователи (вкл. engineer, clinic_rep)
+    │       ├── objects.yaml                    # Все объекты (вкл. 3 ИВЛ + 3 датчика + 3 АКБ с links)
     │       ├── task_lifecycle.yaml             # Шаблон задачи (3-1-1)
     │       ├── order_lifecycle.yaml            # Шаблон заказа (3-1-2)
     │       ├── company_lifecycle.yaml          # Шаблон заказчика (3-1-2)
-    │       └── notification_lifecycle.yaml     # Шаблон уведомления (3-1-2)
-    └── TaskTracker.ProcessEngine.Tests/        # xUnit-тесты (49 сценариев)
+    │       ├── notification_lifecycle.yaml     # Шаблон уведомления (3-1-2)
+    │       ├── ventilator_lifecycle.yaml       # Шаблон ИВЛ (3-2)
+    │       ├── sensor_lifecycle.yaml           # Шаблон датчика кислорода (3-2)
+    │       └── battery_lifecycle.yaml          # Шаблон АКБ (3-2)
+    └── TaskTracker.ProcessEngine.Tests/        # xUnit-тесты (61 сценарий)
         ├── ProcessEngineTests.cs               # 20 тестов движка процессов
         ├── StateMachineServiceTests.cs         # 19 тестов сервиса-КА
         ├── InteractionTests.cs                 # 5 тестов взаимодействия процессов (3-1-2)
@@ -130,7 +134,13 @@ Labs/
             ├── interaction_objects.yaml        # Объекты 3-1-2 с именованными связями (links)
             ├── order_lifecycle.yaml            # Шаблон заказа (emit/on_event, process-предикаты)
             ├── company_lifecycle.yaml          # Шаблон проверки заказчика (emit customer_changed)
-            └── notification_lifecycle.yaml     # Шаблон уведомления (on_event order_returned)
+            ├── notification_lifecycle.yaml     # Шаблон уведомления (on_event order_returned)
+            ├── tor_classes.yaml               # Классы 3-2: ventilator, oxygen_sensor, battery
+            ├── tor_users.yaml                 # Роли/пользователи 3-2: engineer, clinic_rep
+            ├── tor_objects.yaml               # Объекты 3-2: 3 ИВЛ + 3 датчика + 3 АКБ
+            ├── ventilator_lifecycle.yaml       # Шаблон ИВЛ (per-transition roles, emit, linked predicates)
+            ├── sensor_lifecycle.yaml           # Шаблон датчика (emit component_fault, on_event)
+            └── battery_lifecycle.yaml          # Шаблон АКБ (emit component_fault, on_event)
 ```
 
 ### 3.2 Применённые паттерны проектирования
@@ -903,7 +913,7 @@ sequenceDiagram
 
 ## 8. Тестирование
 
-Всего 49 тестов на xUnit (20 ProcessEngine + 19 StateMachineService + 5 Interaction + 5 доп.).
+Всего 61 тест на xUnit (20 ProcessEngine + 19 StateMachineService + 10 Interaction + 12 TOR).
 
 ### 8.1 Тесты ProcessEngine (20 сценариев)
 
@@ -986,3 +996,169 @@ src/TaskTracker.ProcessEngine.Tests/bin/Debug/net9.0/service-tests.log
 ```
 
 Зависимости: YamlDotNet (парсинг YAML) и xUnit (тесты). Ставятся через NuGet при сборке.
+
+## 10. Задание 3-2: Общецелевые механизмы движка (Вариант 1 — ТОиР ИВЛ)
+
+### 10.1 Постановка задачи
+
+Расширение движка ProcessEngine 4 доменно-независимыми механизмами:
+- **Метаданные команд (command metadata)** — произвольные key-value при Start, Act, EditParameter
+- **Пер-переходные роли (per-transition roles)** — ограничение ролей на уровне конкретного перехода
+- **Предикаты по параметрам связанных объектов (linked parameter predicates)** — проверка параметров связанных объектов
+- **Валидация композиции (composition validation)** — проверка единственного владельца при загрузке
+
+### 10.2 Предметная область: медтехника ИВЛ
+
+#### Классы объектов (иерархия)
+
+| Класс | Родитель | Собственные параметры | Допуски |
+|-------|----------|----------------------|---------|
+| Аппарат ИВЛ (ventilator) | — | model (string), manufacturer (string), year (int), serial_number (string), location (string), volume_deviation (decimal) | composition_links: [sensors, batteries] |
+| ИВЛ стационарный (stationary_ventilator) | ventilator | volume_deviation (переопределён) | max: 10.0 |
+| ИВЛ портативный (portable_ventilator) | ventilator | volume_deviation (переопределён) | max: 15.0 |
+| Датчик кислорода (oxygen_sensor) | — | measurement_error (decimal) | max: 3.0 |
+| Блок АКБ (battery) | — | residual_capacity (decimal) | min: 80.0 |
+
+#### Роли и пользователи
+
+| Пользователь | ID | Роли |
+|---|---|---|
+| Громов Д. А. | gromov | engineer |
+| Титов Р. О. | titov | engineer |
+| Лебедева М. С. | lebedeva | clinic_rep |
+| Соколова Н. П. | sokolova | clinic_rep |
+| Карпов В. Н. | karpov | clinic_rep |
+
+#### Объекты и связи
+
+| Объект | Класс | Связи |
+|--------|-------|-------|
+| ivl-4012 | stationary_ventilator | sensors → [dk-11], batteries → [bp-04] |
+| ivl-4087 | stationary_ventilator | sensors → [dk-18], batteries → [bp-08] |
+| ivl-5108 | portable_ventilator | sensors → [dk-25], batteries → [bp-19] |
+| dk-11, dk-18, dk-25 | oxygen_sensor | owner → [соответствующий ИВЛ] |
+| bp-04, bp-08, bp-19 | battery | owner → [соответствующий ИВЛ] |
+
+### 10.3 Жизненные циклы ТОР
+
+#### Аппарат ИВЛ (ventilator_lifecycle)
+
+```mermaid
+stateDiagram-v2
+    state "В эксплуатации" as operating
+    state "Проведение ТО" as maintenance
+    state "Приёмка" as acceptance
+    state "Выведен из эксплуатации" as decommissioned
+
+    [*] --> operating : start (engineer, clinic_rep)
+
+    operating --> maintenance : start_maintenance [roles: engineer]\nemit: start_maintenance → sensors, batteries
+    maintenance --> acceptance : complete_work (engineer)
+    acceptance --> operating : accept_work (clinic_rep)\n[volume_ok AND sensors_serviceable\nAND batteries_serviceable\nAND sensors_error_ok\nAND batteries_capacity_ok]
+    acceptance --> maintenance : return_to_service (clinic_rep)
+    operating --> decommissioned : decommission [roles: clinic_rep]
+    operating --> maintenance : «событие» component_fault\n(от sensors или batteries)\nemit: start_maintenance → sensors, batteries
+
+    decommissioned --> [*]
+```
+
+**Предикаты приёмки (accept_work):**
+
+| Предикат | Тип | Описание |
+|----------|-----|----------|
+| volume_ok | parameter, in_range | volume_deviation в допуске класса |
+| sensors_serviceable | process, state = serviceable, all | Все датчики исправны |
+| batteries_serviceable | process, state = serviceable, all | Все АКБ исправны |
+| sensors_error_ok | linked parameter, measurement_error in_range, all | Погрешность датчиков в допуске |
+| batteries_capacity_ok | linked parameter, residual_capacity in_range, all | Ёмкость АКБ в допуске |
+
+#### Датчик кислорода (sensor_lifecycle)
+
+```mermaid
+stateDiagram-v2
+    state "Датчик исправен" as serviceable
+    state "Неисправен" as fault
+    state "Калибровка" as calibration
+
+    [*] --> serviceable : start (engineer)
+
+    serviceable --> fault : detect_fault\nemit: component_fault → owner
+    calibration --> serviceable : calibrate\n[error_ok: measurement_error in_range]
+    serviceable --> calibration : «событие» start_maintenance (от owner)
+    fault --> calibration : «событие» start_maintenance (от owner)
+```
+
+#### АКБ (battery_lifecycle)
+
+```mermaid
+stateDiagram-v2
+    state "АКБ исправен" as serviceable
+    state "Неисправен" as fault
+    state "Тестирование" as testing
+
+    [*] --> serviceable : start (engineer)
+
+    serviceable --> fault : detect_fault\nemit: component_fault → owner
+    testing --> serviceable : confirm_test\n[capacity_ok: residual_capacity in_range]
+    serviceable --> testing : «событие» start_maintenance (от owner)
+    fault --> testing : «событие» start_maintenance (от owner)
+```
+
+### 10.4 Реализация 4 механизмов
+
+#### 1. Метаданные команд
+
+Start, Act, EditParameter принимают `Dictionary<string, object?>? metadata`. AuditLogEntry хранит `Metadata` (JSON, сериализуется с `WhenWritingNull`).
+
+#### 2. Пер-переходные роли
+
+`TransitionDefinition.Roles` — необязательный список ролей. Если задан — переход доступен только этим ролям, state.Roles игнорируется. Если не задан — fallback к state.Roles.
+
+Пример из ventilator_lifecycle:
+- `start_maintenance`: roles = [engineer] — только инженер может начать ТО
+- `decommission`: roles = [clinic_rep] — только представитель клиники может вывести из эксплуатации
+- `complete_work`: без roles — fallback к state.Roles = [engineer]
+
+#### 3. Предикаты по параметрам связанных объектов
+
+`PredicateDefinition` с полями Process (имя связи) + Parameter (id параметра). Операторы: in_range, =, !=, <, <=, >, >=, filled. Агрегатор: all / any.
+
+Пример: `sensors_error_ok` — проверяет measurement_error у всех датчиков по связи sensors.
+
+#### 4. Валидация композиции
+
+`ObjectClassDefinition.CompositionLinks` — список имён связей (наследуется). ObjectRegistry.Load проверяет: каждый объект-цель композиционных связей принадлежит ровно одному владельцу.
+
+Пример: ventilator.composition_links = [sensors, batteries] → dk-11 может быть только у одного ИВЛ.
+
+### 10.5 Blazor UI для ТОР
+
+UI расширен для интерактивного тестирования сценария:
+
+- **Иерархическая таблица** — аппараты ИВЛ как родители, датчики/АКБ с отступом `└` (группировка по связи `owner`)
+- **Per-transition roles в UI** — `GetAvailableActionsForUser` фильтрует действия по ролям пользователя
+- **Модальное окно метаданных** — дата, вид работ, замечания, запчасти + произвольные поля
+- **Валидация параметров** — тип (integer/decimal) и диапазон (min/max) на клиенте
+- **Расширенный аудит-лог** — цвета: accepted (зелёный), rejected (оранжевый), error (красный), события (голубой)
+- **Раскрываемые метаданные** — клик на badges → полный список key-value
+
+### 10.6 Тесты 3-2 (12 сценариев)
+
+| Сценарий | Описание |
+|----------|----------|
+| JournalScenario_FiveEntries | 5 записей журнала ТО по образцу ГОСТ с каскадными событиями и метаданными |
+| Metadata_PresentInLog | Метаданные сохраняются в аудит-логе |
+| Metadata_AbsentWhenNotProvided | Без метаданных поле null |
+| PerTransitionRoles_EngineerAllowed | Инженер может начать ТО (roles: [engineer]) |
+| PerTransitionRoles_ClinicRepRejected | Представитель клиники НЕ может начать ТО |
+| PerTransitionRoles_FallbackToStateRoles | Без roles у перехода → fallback к state.Roles |
+| LinkedParameterPredicate_InRange_AcceptWorkSucceeds | Параметры в допуске → приёмка проходит |
+| LinkedParameterPredicate_OutOfRange_AcceptWorkRejected | Параметр за допуском → приёмка отклонена |
+| LinkedParameterPredicate_AnyAggregate | Агрегатор any: достаточно одного |
+| LinkedParameterPredicate_OperatorAndValue | Оператор = и конкретное значение |
+| CompositionValidation_SharedOwnership_Throws | Общий дочерний объект → исключение при загрузке |
+| CompositionValidation_UniqueOwnership_NoThrow | Уникальные владельцы → загрузка проходит |
+
+### 10.7 Демо-сценарий
+
+Подробная пошаговая инструкция — см. `src/TaskTracker.Web/DEMO_3-2.md`.

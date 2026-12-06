@@ -1,0 +1,48 @@
+process: battery_lifecycle
+title: Жизненный цикл блока АКБ
+class: battery
+create_roles: [engineer]
+
+actions:
+  - id: detect_fault
+    title: Зафиксировать неисправность
+  - id: confirm_test
+    title: Подтвердить тестирование
+
+predicates:
+  - id: capacity_ok
+    parameter: residual_capacity
+    operator: in_range
+
+states:
+  - id: serviceable
+    title: АКБ исправен
+    initial: true
+    roles: [engineer]
+  - id: fault
+    title: Неисправен
+    roles: [engineer]
+  - id: testing
+    title: Тестирование
+    roles: [engineer]
+
+transitions:
+  - from: serviceable
+    action: detect_fault
+    to: fault
+    emit:
+      - event: component_fault
+        to: owner
+  - from: testing
+    action: confirm_test
+    to: serviceable
+    condition:
+      - [capacity_ok]
+  - from: serviceable
+    on_event: start_maintenance
+    source: owner
+    to: testing
+  - from: fault
+    on_event: start_maintenance
+    source: owner
+    to: testing
