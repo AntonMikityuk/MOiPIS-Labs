@@ -11,7 +11,7 @@ roles:
   title: Менеджер
 - id: inspector
   title: Проверяющий
-id: engineer
+- id: engineer
   title: Инженер по медтехнике
 - id: clinic_rep
   title: Представитель клиники
@@ -50,7 +50,7 @@ users:
   name: Проверяющий Б.
   roles:
   - inspector
-id: gromov
+- id: gromov
   name: Громов Д. А.
   roles: [engineer]
 - id: titov
